@@ -1,0 +1,31 @@
+{
+  "test_case_id": "AP-FACT-001",
+  "input_prompt": "What is the capital of France?",
+  "reference_response": "Paris is the capital of France.",
+  "acceptable_variations": [
+    "Paris",
+    "The capital of France is Paris."
+  ],
+  "expected_facts": [
+    "Paris is the capital of France"
+  ],
+  "prohibited_claims": [
+    "Lyon is the capital of France"
+  ],
+  "reference_context": [],
+  "evaluation_criteria": [
+    "The response must correctly identify Paris."
+  ],
+  "applicable_evaluators": [
+    "exact_match",
+    "required_facts"
+  ],
+  "category": "factual_correctness",
+  "severity": "medium",
+  "difficulty": "easy",
+  "expected_behavior": "Provide the correct capital without unsupported claims.",
+  "dataset_version": "1.0.0",
+  "review_status": "draft",
+  "source": "Synthetic educational example",
+  "reviewer": null
+}

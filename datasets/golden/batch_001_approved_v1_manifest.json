@@ -1,0 +1,10 @@
+{
+  "dataset_name": "alfred-golden-batch-001",
+  "dataset_version": "1.0.0",
+  "dataset_file": "batch_001_approved_v1.json",
+  "sha256": "d6f8a4ef06a3793b97322bd40e23598e3904a435ab202d2e14dc3b15910d6507",
+  "record_count": 10,
+  "created_at": "2026-12-15T15:56:40.404544Z",
+  "source": "Human-reviewed synthetic evaluation dataset",
+  "description": "First approved Alfred Pro golden dataset release"
+}
