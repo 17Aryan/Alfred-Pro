@@ -1,5 +1,6 @@
 """Scalable dataset validation for Alfred Pro."""
 
+from alfred_pro.datasets.registry import registered_paths
 from collections import Counter
 from pathlib import Path
 import re
@@ -33,28 +34,12 @@ VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
 
 
 def discover_datasets():
-    """Discover active datasets, excluding backups and manifests."""
+    """Discover active and staged datasets from the registry."""
+    return registered_paths(
+        DATASET_ROOT / "registry.json",
+        include_drafts=True,
+    )
 
-    paths = []
-
-    for partition in sorted(PARTITIONS):
-        directory = DATASET_ROOT / partition
-
-        if not directory.exists():
-            continue
-
-        for path in sorted(directory.glob("*.json")):
-            name = path.name.lower()
-
-            if "manifest" in name:
-                continue
-
-            if "backup" in name or "empty" in name:
-                continue
-
-            paths.append(path)
-
-    return paths
 
 
 DATASET_FILES = discover_datasets()

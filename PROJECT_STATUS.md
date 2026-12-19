@@ -184,3 +184,43 @@ Phase 1 milestone: 5% completed.
 Phase 2: Completed with  46 passed, 1 skipped in 0.98s
 
 Overall verified milestone completion: 15%.
+
+## Phase 2.9 — Dataset Registry and Active Release Management
+
+**Status:** Implemented and regression validated  
+**Overall Milestone Completion:** 5%  
+**Phase 2 Target:** 15%
+
+### Implementation
+
+- Implemented an explicit dataset registry.
+- Introduced registry-driven dataset discovery.
+- Separated active releases, staged drafts, and archived datasets.
+- Reused existing schema, integrity, partition, and manifest validation.
+- Refactored dataset tests to use registered paths rather than directory scanning.
+
+### Validation Results
+
+- Golden dataset suite: 30 passed, 6 skipped (0.68 seconds).
+- Partition validation suite: 7 passed (0.28 seconds).
+- Full regression suite: 85 passed, 7 skipped (1.56 seconds).
+- Registry unit tests: Passed (user-confirmed).
+- Dependency integrity: Awaiting latest `pip check` confirmation.
+
+### Dataset Inventory
+
+- Approved golden records: 10.
+- Additional golden drafts: 7.
+- Calibration drafts: 4.
+- Holdout drafts: 4.
+- Total distinct planned records: 25.
+- Remaining records toward 100-case target: 75.
+
+### Pending
+
+- Human review of 15 additional draft cases.
+- Approved calibration and holdout releases.
+- Dataset expansion toward 100 reviewed records.
+- Release-readiness validation.
+- Phase 2.9 GitHub publication.
+- Final Phase 2 acceptance review. 
