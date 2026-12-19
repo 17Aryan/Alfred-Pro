@@ -183,4 +183,4 @@ Phase 1 milestone: 5% completed.
 
 Phase 2: Completed with  46 passed, 1 skipped in 0.98s
 
-Overall verified milestone completion: 5%.
+Overall verified milestone completion: 15%.
