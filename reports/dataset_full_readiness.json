@@ -1,0 +1,15 @@
+{
+  "profile": "phase2_full",
+  "ready": false,
+  "total_cases": 25,
+  "approved_cases": 25,
+  "partition_counts": {
+    "golden": 17,
+    "calibration": 4,
+    "holdout": 4
+  },
+  "errors": [
+    "Full Phase 2 requires at least 100 approved cases"
+  ],
+  "warnings": []
+}

@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0.0",
+  "active": {
+    "golden": [
+      {
+        "path": "golden/batch_001_approved_v1.json",
+        "manifest": "golden/batch_001_approved_v1_manifest.json",
+        "version": "1.0.0"
+      }
+    ],
+    "calibration": [],
+    "holdout": []
+  },
+  "drafts": {
+    "golden": [
+      "golden/batch_002_draft.json"
+    ],
+    "calibration": [
+      "calibration/batch_001_draft.json"
+    ],
+    "holdout": [
+      "holdout/batch_001_draft.json"
+    ]
+  },
+  "archived": [
+    "golden/batch_001_draft.json",
+    "golden/sample_v1.json"
+  ]
+}

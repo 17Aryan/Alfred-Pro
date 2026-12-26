@@ -1,0 +1,13 @@
+{
+  "profile": "mvp",
+  "ready": true,
+  "total_cases": 25,
+  "approved_cases": 25,
+  "partition_counts": {
+    "golden": 17,
+    "calibration": 4,
+    "holdout": 4
+  },
+  "errors": [],
+  "warnings": []
+}

@@ -1,28 +1,38 @@
-# Python virtual environments
+# Python environments
 .venv/
 venv/
 
-# Python caches
+# Python generated artifacts
 __pycache__/
 *.py[cod]
-.pytest_cache/
 *.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
 
-# Environment secrets
+# Build artifacts
+build/
+dist/
+
+# Local environment configuration
 .env
 .env.*
 !.env.example
 
-# Generated reports
-reports/*
-!reports/.gitkeep
-.coverage
-htmlcov/
+# Temporary registry artifacts
+datasets/**/*.tmp
+datasets/**/*.lock
+datasets/**/.registry_preview_*.json
+datasets/**/.registry_write_*
 
-# IDE settings
-.vscode/
-.idea/
+# Accidental dataset recovery copies
+datasets/**/*_backup.json
 
-# Operating system
-Thumbs.db
+# Local logs
+*.log
+
+# Operating system artifacts
 .DS_Store
+Thumbs.db

@@ -1,0 +1,19 @@
+# Default text handling
+* text=auto
+
+# Python source files
+*.py text eol=lf
+
+# Project configuration and documentation
+*.toml text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Windows command scripts
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Preserve exact bytes of datasets, manifests,
+# review records and registry revision backups.
+datasets/** -text

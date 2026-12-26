@@ -1,0 +1,10 @@
+{
+  "dataset_name": "alfred-calibration-batch_001_approved_v1",
+  "dataset_version": "1.1.0",
+  "dataset_file": "batch_001_approved_v1.json",
+  "sha256": "d8c70f725118014009ab12b23dd69f8f80ad0f7d9c8dffd1ba9e068af08847ed",
+  "record_count": 4,
+  "created_at": "2026-12-26T08:10:03.800624Z",
+  "source": "Human-reviewed synthetic dataset",
+  "description": "Approved calibration dataset release"
+}
