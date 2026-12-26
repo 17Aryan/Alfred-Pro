@@ -1,0 +1,65 @@
+{
+  "reviewer": "Aryan Tiwari",
+  "decisions": [
+    {
+      "test_case_id": "AP-FACT-005",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-FACT-006",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-FACT-007",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-RAG-003",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-HALL-002",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-EDGE-002",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-JSON-002",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-CAL-001",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-CAL-002",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-CAL-003",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-CAL-004",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-HOLD-001",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-HOLD-002",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-HOLD-003",
+      "decision": "approved"
+    },
+    {
+      "test_case_id": "AP-HOLD-004",
+      "decision": "approved"
+    }
+  ]
+}

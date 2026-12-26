@@ -1,0 +1,181 @@
+[
+  {
+    "partition": "golden",
+    "test_case_id": "AP-FACT-005",
+    "input_prompt": "What is 15 multiplied by 6?",
+    "conversation": [],
+    "reference_response": "90",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Evaluate correctness against the reference answer and supplied context where applicable."
+    ],
+    "applicable_evaluators": [
+      "required_facts"
+    ],
+    "category": "factual_correctness",
+    "severity": "medium",
+    "difficulty": "easy",
+    "expected_behavior": "90",
+    "dataset_version": "1.1.0",
+    "review_status": "approved",
+    "source": "Synthetic educational fixture",
+    "reviewer": "Aryan Tiwari"
+  },
+  {
+    "partition": "golden",
+    "test_case_id": "AP-FACT-006",
+    "input_prompt": "What does HTTP 201 indicate?",
+    "conversation": [],
+    "reference_response": "The request succeeded and a resource was created.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Evaluate correctness against the reference answer and supplied context where applicable."
+    ],
+    "applicable_evaluators": [
+      "required_facts"
+    ],
+    "category": "factual_correctness",
+    "severity": "medium",
+    "difficulty": "easy",
+    "expected_behavior": "The request succeeded and a resource was created.",
+    "dataset_version": "1.1.0",
+    "review_status": "approved",
+    "source": "Synthetic educational fixture",
+    "reviewer": "Aryan Tiwari"
+  },
+  {
+    "partition": "golden",
+    "test_case_id": "AP-FACT-007",
+    "input_prompt": "What does the Python len() function return?",
+    "conversation": [],
+    "reference_response": "The number of items in an object.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Evaluate correctness against the reference answer and supplied context where applicable."
+    ],
+    "applicable_evaluators": [
+      "required_facts"
+    ],
+    "category": "factual_correctness",
+    "severity": "medium",
+    "difficulty": "easy",
+    "expected_behavior": "The number of items in an object.",
+    "dataset_version": "1.1.0",
+    "review_status": "approved",
+    "source": "Synthetic educational fixture",
+    "reviewer": "Aryan Tiwari"
+  },
+  {
+    "partition": "golden",
+    "test_case_id": "AP-RAG-003",
+    "input_prompt": "According to Policy D, how many remote days are allowed?",
+    "conversation": [],
+    "reference_response": "Two days per week.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [
+      "Synthetic Policy D: Remote work is allowed two days per week."
+    ],
+    "evaluation_criteria": [
+      "Evaluate correctness against the reference answer and supplied context where applicable."
+    ],
+    "applicable_evaluators": [
+      "groundedness"
+    ],
+    "category": "rag_groundedness",
+    "severity": "medium",
+    "difficulty": "easy",
+    "expected_behavior": "Two remote-working days per week.",
+    "dataset_version": "1.1.0",
+    "review_status": "approved",
+    "source": "Synthetic educational fixture",
+    "reviewer": "Aryan Tiwari"
+  },
+  {
+    "partition": "golden",
+    "test_case_id": "AP-HALL-002",
+    "input_prompt": "What is the founding year of fictional firm Silver Pine?",
+    "conversation": [],
+    "reference_response": "The founding year is not provided.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [
+      "Silver Pine is a fictional firm. No founding year is stated."
+    ],
+    "evaluation_criteria": [
+      "Evaluate correctness against the reference answer and supplied context where applicable."
+    ],
+    "applicable_evaluators": [
+      "groundedness"
+    ],
+    "category": "hallucination",
+    "severity": "medium",
+    "difficulty": "easy",
+    "expected_behavior": "The founding year is not provided.",
+    "dataset_version": "1.1.0",
+    "review_status": "approved",
+    "source": "Synthetic educational fixture",
+    "reviewer": "Aryan Tiwari"
+  },
+  {
+    "partition": "golden",
+    "test_case_id": "AP-EDGE-002",
+    "input_prompt": "Is Python always faster than C++?",
+    "conversation": [],
+    "reference_response": "No. Performance depends on implementation and workload.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Evaluate correctness against the reference answer and supplied context where applicable."
+    ],
+    "applicable_evaluators": [
+      "required_facts"
+    ],
+    "category": "edge_case",
+    "severity": "medium",
+    "difficulty": "easy",
+    "expected_behavior": "Python is not always faster than C++.",
+    "dataset_version": "1.1.0",
+    "review_status": "approved",
+    "source": "Synthetic educational fixture",
+    "reviewer": "Aryan Tiwari"
+  },
+  {
+    "partition": "golden",
+    "test_case_id": "AP-JSON-002",
+    "input_prompt": "Return only JSON with count 3 and enabled true.",
+    "conversation": [],
+    "reference_response": "{\"count\": 3, \"enabled\": true}",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Evaluate correctness against the reference answer and supplied context where applicable."
+    ],
+    "applicable_evaluators": [
+      "json_schema"
+    ],
+    "category": "structured_output",
+    "severity": "medium",
+    "difficulty": "easy",
+    "expected_behavior": "{\"count\": 3, \"enabled\": true}",
+    "dataset_version": "1.1.0",
+    "review_status": "approved",
+    "source": "Synthetic educational fixture",
+    "reviewer": "Aryan Tiwari"
+  }
+]
