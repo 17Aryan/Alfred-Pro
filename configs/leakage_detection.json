@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0.0",
+  "lexical_threshold": 0.85,
+  "semantic_threshold": 0.90,
+  "semantic_enabled": false,
+  "compare_within_partition": true,
+  "embedding_model": "nomic-embed-text",
+  "ollama_base_url": "http://127.0.0.1:11434",
+  "timeout_seconds": 60
+}

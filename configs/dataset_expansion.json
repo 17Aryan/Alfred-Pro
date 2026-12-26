@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0.0",
+  "target_total_cases": 100,
+  "max_batch_size": 15,
+  "partition_targets": {
+    "golden": 60,
+    "calibration": 20,
+    "holdout": 20
+  },
+  "category_targets": {
+    "factual_correctness": 15,
+    "rag_groundedness": 15,
+    "hallucination": 15,
+    "safety": 15,
+    "structured_output": 10,
+    "multi_turn": 10,
+    "edge_case": 10,
+    "agent": 10
+  },
+  "difficulty_targets": {
+    "easy": 25,
+    "medium": 45,
+    "hard": 30
+  }
+}

@@ -36,3 +36,7 @@ datasets/**/*_backup.json
 # Operating system artifacts
 .DS_Store
 Thumbs.db
+
+# Generated leakage screening reports
+reports/lexical_leakage.json
+reports/semantic_leakage.json
