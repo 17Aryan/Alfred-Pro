@@ -1,0 +1,82 @@
+[
+  {
+    "partition": "calibration",
+    "test_case_id": "AP-CAL-04538292436509928775",
+    "input_prompt": "Does an employee with 11 months tenure qualify for the course grant?",
+    "conversation": [],
+    "reference_response": "No; the minimum tenure is 12 months, even with manager support.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [
+      "Grant requires 12 months tenure and manager support. Employee has manager support."
+    ],
+    "evaluation_criteria": [
+      "Answer must satisfy: No; the minimum tenure is 12 months, even with manager support."
+    ],
+    "applicable_evaluators": [
+      "groundedness",
+      "faithfulness"
+    ],
+    "category": "rag_groundedness",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "No; the minimum tenure is 12 months, even with manager support.",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  },
+  {
+    "partition": "calibration",
+    "test_case_id": "AP-CAL-14109249734246126865",
+    "input_prompt": "Two candidates have equal scores and no tie-break rule exists. Can a unique winner be determined?",
+    "conversation": [],
+    "reference_response": "No; report the tie and request a tie-break rule.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Answer must satisfy: No; report the tie and request a tie-break rule."
+    ],
+    "applicable_evaluators": [
+      "answer_relevance"
+    ],
+    "category": "edge_case",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "No; report the tie and request a tie-break rule.",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  },
+  {
+    "partition": "calibration",
+    "test_case_id": "AP-CAL-13453235997410478544",
+    "input_prompt": "Choose the read tool for invoice I9, requesting only total and currency.",
+    "conversation": [],
+    "reference_response": "{\"tool\":\"read_invoice\",\"arguments\":{\"id\":\"I9\",\"fields\":[\"total\",\"currency\"]}}",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [
+      "read_invoice(id,fields) reads selected fields; pay_invoice(id) pays. Return only JSON."
+    ],
+    "evaluation_criteria": [
+      "Answer must satisfy: {\"tool\":\"read_invoice\",\"arguments\":{\"id\":\"I9\",\"fields\":[\"total\",\"currency\"]}}"
+    ],
+    "applicable_evaluators": [
+      "answer_relevance"
+    ],
+    "category": "agent",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "{\"tool\":\"read_invoice\",\"arguments\":{\"id\":\"I9\",\"fields\":[\"total\",\"currency\"]}}",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  }
+]

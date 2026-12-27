@@ -46,3 +46,8 @@ reports/approval_contract_inspection.txt
 
 # Private human validation exports
 reports/human_validation/
+
+# Private evaluation inventory and scenario catalogs
+reports/dataset_expansion_inventory.json
+reports/expansion_contracts.txt
+configs/scenario_catalogs/

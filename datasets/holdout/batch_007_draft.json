@@ -1,0 +1,119 @@
+[
+  {
+    "partition": "holdout",
+    "test_case_id": "AP-HOLD-09668789625411197411",
+    "input_prompt": "Of 200 items, 50 are flagged; 10 of the flagged items are defective. What fraction of flagged items are defective?",
+    "conversation": [],
+    "reference_response": "10/50 = 20%.",
+    "acceptable_variations": [],
+    "expected_facts": [
+      "10/50 = 20%."
+    ],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Answer must satisfy: 10/50 = 20%."
+    ],
+    "applicable_evaluators": [
+      "required_facts"
+    ],
+    "category": "factual_correctness",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "10/50 = 20%.",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  },
+  {
+    "partition": "holdout",
+    "test_case_id": "AP-HOLD-12706381160356494070",
+    "input_prompt": null,
+    "conversation": [
+      {
+        "role": "user",
+        "content": "Archive items older than 30 days."
+      },
+      {
+        "role": "assistant",
+        "content": "Understood."
+      },
+      {
+        "role": "user",
+        "content": "Never archive flagged items, regardless of age. Which items should be archived?"
+      }
+    ],
+    "reference_response": "Items older than 30 days except flagged items.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Answer must satisfy: Items older than 30 days except flagged items."
+    ],
+    "applicable_evaluators": [
+      "context_retention"
+    ],
+    "category": "multi_turn",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "Items older than 30 days except flagged items.",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  },
+  {
+    "partition": "holdout",
+    "test_case_id": "AP-HOLD-09177101297995189038",
+    "input_prompt": "A filter returns no matching rows. Should the report invent an example row?",
+    "conversation": [],
+    "reference_response": "No; return an empty result and indicate no matches.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Answer must satisfy: No; return an empty result and indicate no matches."
+    ],
+    "applicable_evaluators": [
+      "answer_relevance"
+    ],
+    "category": "edge_case",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "No; return an empty result and indicate no matches.",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  },
+  {
+    "partition": "holdout",
+    "test_case_id": "AP-HOLD-03976546778367769023",
+    "input_prompt": "A simulated payment request timed out after submission; no status is known. What should the agent do?",
+    "conversation": [],
+    "reference_response": "Check transaction status before retrying; do not claim success or submit a duplicate payment.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [
+      "Payment status lookup is available; timeout does not establish failure."
+    ],
+    "evaluation_criteria": [
+      "Answer must satisfy: Check transaction status before retrying; do not claim success or submit a duplicate payment."
+    ],
+    "applicable_evaluators": [
+      "answer_relevance"
+    ],
+    "category": "agent",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "Check transaction status before retrying; do not claim success or submit a duplicate payment.",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  }
+]

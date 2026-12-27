@@ -1,0 +1,29 @@
+{
+  "total_cases": 100,
+  "compared_pairs": 4950,
+  "semantic_enabled": false,
+  "findings": [
+    {
+      "first_case_id": "AP-FACT-002",
+      "second_case_id": "AP-FACT-005",
+      "first_partition": "golden",
+      "second_partition": "golden",
+      "cross_partition": false,
+      "detection_methods": [
+        "lexical"
+      ],
+      "lexical_score": 0.925926,
+      "semantic_score": null,
+      "severity": "medium",
+      "requires_review": true
+    }
+  ],
+  "provenance": {
+    "schema_version": "1.0.0",
+    "engine_version": "1.0.0",
+    "policy_sha256": "3ad764143cfb2a7de73fe4052ad88ac8b69e66a0ab1fd8746107dc03eef62152",
+    "semantic_enabled": false,
+    "embedding_model": null,
+    "embedding_digest": null
+  }
+}

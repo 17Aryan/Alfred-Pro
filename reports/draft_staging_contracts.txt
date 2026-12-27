@@ -1,0 +1,1637 @@
+================================================================================
+FILE: src\alfred_pro\datasets\registry.py
+================================================================================
+"""Explicit, verified selection of Alfred Pro evaluation datasets."""
+
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from alfred_pro.datasets.integrity import validate_dataset_integrity
+from alfred_pro.datasets.loader import load_dataset
+from alfred_pro.datasets.partitioning import validate_partitions
+from alfred_pro.datasets.schema import DatasetPartition, GoldenTestCase, ReviewStatus
+from alfred_pro.datasets.versioning import DatasetManifest, verify_manifest
+
+
+class RegistryError(ValueError):
+    """A registered dataset is missing, unsafe, or invalid."""
+
+
+class ReleaseEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1)
+    manifest: str = Field(min_length=1)
+    version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
+
+
+class DatasetRegistry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["1.0.0"]
+    active: dict[DatasetPartition, list[ReleaseEntry]]
+    drafts: dict[DatasetPartition, list[str]] = Field(default_factory=dict)
+    archived: list[str] = Field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class RegistrySummary:
+    active_counts: dict[str, int]
+    draft_counts: dict[str, int]
+
+    @property
+    def total_active(self) -> int:
+        return sum(self.active_counts.values())
+
+    @property
+    def total_drafts(self) -> int:
+        return sum(self.draft_counts.values())
+
+
+def load_registry(path: str | Path) -> DatasetRegistry:
+    """Load strict registry metadata without searching directories."""
+    location = Path(path)
+    try:
+        return DatasetRegistry.model_validate_json(
+            location.read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError) as exc:
+        raise RegistryError(f"Invalid registry {location}: {exc}") from exc
+
+
+def _resolve_path(root: Path, relative: str, partition: str | None) -> Path:
+    """Resolve only a local file under datasets/, optionally within a partition."""
+    posix = PurePosixPath(relative)
+    windows = PureWindowsPath(relative)
+    if (
+        not relative
+        or "\\" in relative
+        or posix.is_absolute()
+        or windows.is_absolute()
+        or windows.drive
+        or ".." in posix.parts
+        or "." in posix.parts
+        or (partition and (not posix.parts or posix.parts[0] != partition))
+    ):
+        raise RegistryError(f"Unsafe or misplaced dataset path: {relative!r}")
+    try:
+        resolved = (root / relative).resolve(strict=True)
+        if not resolved.is_relative_to(root.resolve()) or not resolved.is_file():
+            raise RegistryError(f"Path leaves the dataset root: {relative}")
+    except OSError as exc:
+        raise RegistryError(f"Registered file unavailable: {relative}: {exc}") from exc
+    return resolved
+
+
+def _check_cases(cases: list[GoldenTestCase], partition: str, label: str) -> None:
+    if not cases:
+        raise RegistryError(f"Empty registered dataset: {label}")
+    if any(case.partition.value != partition for case in cases):
+        raise RegistryError(f"Wrong partition metadata in: {label}")
+    report = validate_dataset_integrity(cases)
+    if not report.is_valid or report.warning_count:
+        raise RegistryError(f"Dataset integrity failed in {label}: {report.issues}")
+
+
+def validate_registry(registry: DatasetRegistry, root: Path) -> RegistrySummary:
+    """Validate exactly the selected active releases and staged drafts."""
+    registered_paths: set[Path] = set()
+    combined: list[GoldenTestCase] = []
+    active_counts = {item.value: 0 for item in DatasetPartition}
+    draft_counts = {item.value: 0 for item in DatasetPartition}
+
+    def register_file(path: Path, label: str) -> None:
+        if path in registered_paths:
+            raise RegistryError(f"File registered more than once: {label}")
+        registered_paths.add(path)
+
+    for partition, releases in registry.active.items():
+        for entry in releases:
+            dataset = _resolve_path(root, entry.path, partition.value)
+            manifest = _resolve_path(root, entry.manifest, partition.value)
+            register_file(dataset, entry.path)
+            try:
+                if not verify_manifest(dataset, manifest):
+                    raise RegistryError("Manifest verifier returned False")
+                metadata = DatasetManifest.model_validate_json(
+                    manifest.read_text(encoding="utf-8")
+                )
+            except Exception as exc:
+                raise RegistryError(
+                    f"Invalid manifest for {entry.path}: {exc}"
+                ) from exc
+            if metadata.dataset_version != entry.version:
+                raise RegistryError(f"Registry/manifest version mismatch: {entry.path}")
+            cases = load_dataset(dataset)
+            _check_cases(cases, partition.value, entry.path)
+            if any(case.review_status != ReviewStatus.APPROVED for case in cases):
+                raise RegistryError(f"Unapproved case in active release: {entry.path}")
+            active_counts[partition.value] += len(cases)
+            combined.extend(cases)
+
+    for partition, paths in registry.drafts.items():
+        for name in paths:
+            dataset = _resolve_path(root, name, partition.value)
+            register_file(dataset, name)
+            cases = load_dataset(dataset)
+            _check_cases(cases, partition.value, name)
+            if any(
+                case.review_status not in (ReviewStatus.DRAFT, ReviewStatus.IN_REVIEW)
+                for case in cases
+            ):
+                raise RegistryError(f"Approved/rejected case in draft: {name}")
+            draft_counts[partition.value] += len(cases)
+            combined.extend(cases)
+
+    ids: set[str] = set()
+    for case in combined:
+        if case.test_case_id in ids:
+            raise RegistryError(f"Duplicate selected case ID: {case.test_case_id}")
+        ids.add(case.test_case_id)
+
+    leakage = validate_partitions(combined)
+    if not leakage.is_valid:
+        raise RegistryError(f"Cross-partition leakage: {leakage.leakage_issues}")
+
+    for name in registry.archived:
+        archived = _resolve_path(root, name, None)
+        if archived in registered_paths:
+            raise RegistryError(f"Archived file is also selected: {name}")
+
+    return RegistrySummary(active_counts=active_counts, draft_counts=draft_counts)
+
+
+def verify_registry(path: str | Path) -> RegistrySummary:
+    location = Path(path)
+    return validate_registry(load_registry(location), location.parent)
+
+
+def load_active_cases(path: str | Path, partition: DatasetPartition) -> list[GoldenTestCase]:
+    """Load approved cases only, after verifying the complete registry."""
+    location = Path(path)
+    registry = load_registry(location)
+    validate_registry(registry, location.parent)
+    releases = registry.active.get(partition, [])
+    if not releases:
+        raise RegistryError(f"No approved active releases in {partition.value}")
+    return [
+        case
+        for release in releases
+        for case in load_dataset(_resolve_path(location.parent, release.path, partition.value))
+    ]
+
+
+def registered_paths(path: str | Path, include_drafts: bool = True) -> list[Path]:
+    """Return explicitly registered files, never backups or archived files."""
+    location = Path(path)
+    registry = load_registry(location)
+    validate_registry(registry, location.parent)
+    files = [
+        _resolve_path(location.parent, entry.path, partition.value)
+        for partition, releases in registry.active.items()
+        for entry in releases
+    ]
+    if include_drafts:
+        files.extend(
+            _resolve_path(location.parent, name, partition.value)
+            for partition, names in registry.drafts.items()
+            for name in names
+        )
+    return files
+
+
+def create_registry_if_missing(path: str | Path, registry: DatasetRegistry) -> bool:
+    """Atomically publish a new registry; verify existing files, never overwrite."""
+    location = Path(path)
+    if location.exists():
+        verify_registry(location)
+        return False
+    validate_registry(registry, location.parent)
+    location.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=location.parent,
+            prefix=".registry-", suffix=".tmp", delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(registry.model_dump_json(indent=2))
+            handle.flush()
+            os.fsync(handle.fileno())
+        # An atomic hard-link creates the destination only if absent.
+        os.link(temporary, location)
+    except FileExistsError:
+        verify_registry(location)
+        return False
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    verify_registry(location)
+    return True
+
+
+================================================================================
+FILE: src\alfred_pro\datasets\registry_store.py
+================================================================================
+"""Atomic dataset registry storage and revision protection."""
+
+import hashlib
+import json
+import os
+import tempfile
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from alfred_pro.datasets.promotion import (
+    validate_registry_proposal,
+)
+
+
+class RegistryUpdateError(Exception):
+    """Raised when a registry update cannot be completed."""
+
+
+class RegistryConflictError(RegistryUpdateError):
+    """Raised when the registry has changed unexpectedly."""
+
+
+class RegistryLockedError(RegistryUpdateError):
+    """Raised when another registry writer holds the lock."""
+
+
+@dataclass(frozen=True)
+class RegistrySnapshot:
+    """Exact registry contents and their fingerprint."""
+
+    content: bytes
+    sha256: str
+
+
+@dataclass(frozen=True)
+class RegistryUpdateResult:
+    """Result of a registry publication operation."""
+
+    changed: bool
+    previous_sha256: str
+    current_sha256: str
+    backup_path: Path | None
+    active_cases: int
+    partition_counts: dict[str, int]
+
+
+def calculate_fingerprint(content: bytes) -> str:
+    """Calculate a SHA-256 fingerprint."""
+
+    return hashlib.sha256(content).hexdigest()
+
+
+def read_registry_snapshot(
+    registry_path: str | Path,
+) -> RegistrySnapshot:
+    """Read the exact bytes of an existing registry."""
+
+    path = Path(registry_path)
+
+    try:
+        content = path.read_bytes()
+
+        data = json.loads(
+            content.decode("utf-8")
+        )
+
+        if not isinstance(data, dict):
+            raise ValueError(
+                "Registry must be a JSON object"
+            )
+
+    except (OSError, ValueError) as exc:
+        raise RegistryUpdateError(
+            f"Unable to read registry: {path}: {exc}"
+        ) from exc
+
+    return RegistrySnapshot(
+        content=content,
+        sha256=calculate_fingerprint(content),
+    )
+
+
+@contextmanager
+def registry_write_lock(
+    registry_path: str | Path,
+):
+    """Prevent concurrent cooperating registry writers."""
+
+    path = Path(registry_path)
+
+    lock_path = path.with_name(
+        path.name + ".lock"
+    )
+
+    try:
+        descriptor = os.open(
+            lock_path,
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+        )
+
+    except FileExistsError as exc:
+        raise RegistryLockedError(
+            f"Registry is locked: {lock_path}. "
+            "Check for another running update."
+        ) from exc
+
+    try:
+        with os.fdopen(
+            descriptor,
+            "w",
+            encoding="utf-8",
+        ) as file:
+            file.write(
+                f"pid={os.getpid()}\n"
+            )
+
+        yield
+
+    finally:
+        lock_path.unlink(missing_ok=True)
+
+
+def write_temporary_file(
+    directory: Path,
+    content: bytes,
+) -> Path:
+    """Write complete content before publication."""
+
+    temp_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=directory,
+            prefix=".registry_write_",
+            suffix=".tmp",
+            delete=False,
+        ) as file:
+
+            temp_path = Path(file.name)
+
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+
+        return temp_path
+
+    except Exception:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+        raise
+
+
+def preserve_registry_backup(
+    registry_path: Path,
+    snapshot: RegistrySnapshot,
+) -> Path:
+    """Preserve an immutable content-addressed backup."""
+
+    history = (
+        registry_path.parent / "registry_history"
+    )
+
+    history.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    backup = history / (
+        f"registry_{snapshot.sha256}.json"
+    )
+
+    # Reuse an existing identical backup.
+    if backup.exists():
+        if backup.read_bytes() != snapshot.content:
+            raise RegistryUpdateError(
+                f"Conflicting registry backup: {backup}"
+            )
+
+        return backup
+
+    temp_path = write_temporary_file(
+        history,
+        snapshot.content,
+    )
+
+    try:
+        try:
+            # Publish without overwriting.
+            os.link(temp_path, backup)
+
+        except FileExistsError:
+            if backup.read_bytes() != snapshot.content:
+                raise RegistryUpdateError(
+                    f"Conflicting backup: {backup}"
+                )
+
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+    if backup.read_bytes() != snapshot.content:
+        raise RegistryUpdateError(
+            "Registry backup verification failed"
+        )
+
+    return backup
+
+
+def atomic_replace_registry(
+    registry_path: Path,
+    content: bytes,
+) -> None:
+    """Replace the registry with complete file contents."""
+
+    temp_path = write_temporary_file(
+        registry_path.parent,
+        content,
+    )
+
+    try:
+        os.replace(
+            temp_path,
+            registry_path,
+        )
+
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def verify_published_registry(
+    registry_path: Path,
+    expected_content: bytes,
+) -> tuple[int, dict[str, int]]:
+    """Verify published bytes and registry validity."""
+
+    actual = registry_path.read_bytes()
+
+    if actual != expected_content:
+        raise RegistryUpdateError(
+            "Published registry content mismatch"
+        )
+
+    data = json.loads(
+        actual.decode("utf-8")
+    )
+
+    return validate_registry_proposal(
+        registry_path,
+        data,
+    )
+
+
+def publish_registry(
+    registry_path: str | Path,
+    proposal: dict,
+    expected_sha256: str,
+) -> RegistryUpdateResult:
+    """Validate and safely publish a registry proposal."""
+
+    registry_path = Path(
+        registry_path
+    ).resolve()
+
+    with registry_write_lock(registry_path):
+
+        original = read_registry_snapshot(
+            registry_path
+        )
+
+        if original.sha256 != expected_sha256:
+            raise RegistryConflictError(
+                "Registry changed after the proposal "
+                "was prepared. Rebuild the proposal."
+            )
+
+        try:
+            payload = (
+                json.dumps(
+                    proposal,
+                    indent=2,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                ) + "\n"
+            ).encode("utf-8")
+
+            # Validate the exact serialized proposal.
+            proposed_data = json.loads(
+                payload.decode("utf-8")
+            )
+
+            active_cases, counts = (
+                validate_registry_proposal(
+                    registry_path,
+                    proposed_data,
+                )
+            )
+
+        except Exception as exc:
+            raise RegistryUpdateError(
+                f"Registry proposal rejected: {exc}"
+            ) from exc
+
+        original_data = json.loads(
+            original.content.decode("utf-8")
+        )
+
+        # No-op updates must not create new revisions.
+        if original_data == proposed_data:
+            if (
+                registry_path.read_bytes()
+                != original.content
+            ):
+                raise RegistryConflictError(
+                    "Registry changed during validation"
+                )
+
+            return RegistryUpdateResult(
+                changed=False,
+                previous_sha256=original.sha256,
+                current_sha256=original.sha256,
+                backup_path=None,
+                active_cases=active_cases,
+                partition_counts=counts,
+            )
+
+        backup = preserve_registry_backup(
+            registry_path,
+            original,
+        )
+
+        # Check again immediately before publication.
+        if (
+            registry_path.read_bytes()
+            != original.content
+        ):
+            raise RegistryConflictError(
+                "Registry changed during preparation"
+            )
+
+        try:
+            atomic_replace_registry(
+                registry_path,
+                payload,
+            )
+
+        except OSError as exc:
+            raise RegistryUpdateError(
+                "Registry publication failed. "
+                f"Backup preserved at: {backup}"
+            ) from exc
+
+        try:
+            active_cases, counts = (
+                verify_published_registry(
+                    registry_path,
+                    payload,
+                )
+            )
+
+        except Exception as publication_error:
+
+            try:
+                # Avoid overwriting an unexpected external edit.
+                if registry_path.read_bytes() != payload:
+                    raise RegistryConflictError(
+                        "Registry changed after publication. "
+                        "Automatic rollback is unsafe."
+                    )
+
+                atomic_replace_registry(
+                    registry_path,
+                    original.content,
+                )
+
+                restored = read_registry_snapshot(
+                    registry_path
+                )
+
+                if restored.sha256 != original.sha256:
+                    raise RegistryUpdateError(
+                        "Rollback fingerprint mismatch"
+                    )
+
+            except Exception as rollback_error:
+                raise RegistryUpdateError(
+                    "Automatic rollback could not be "
+                    "completed safely. "
+                    f"Recovery backup: {backup}. "
+                    f"Rollback error: {rollback_error}"
+                ) from publication_error
+
+            raise RegistryUpdateError(
+                "Post-publication validation failed. "
+                "Original registry restored successfully."
+            ) from publication_error
+
+        return RegistryUpdateResult(
+            changed=True,
+            previous_sha256=original.sha256,
+            current_sha256=calculate_fingerprint(
+                payload
+            ),
+            backup_path=backup,
+            active_cases=active_cases,
+            partition_counts=counts,
+        )
+
+
+================================================================================
+FILE: src\alfred_pro\datasets\repository_integrity.py
+================================================================================
+"""Repository-level dataset integrity verification."""
+
+import hashlib
+import re
+
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from alfred_pro.datasets.readiness import (
+    check_release_readiness,
+)
+
+
+BACKUP_PATTERN = re.compile(
+    r"^registry_([0-9a-f]{64})\.json$"
+)
+
+
+@dataclass
+class RepositoryIntegrityReport:
+    """Structured repository integrity results."""
+
+    valid: bool = False
+    active_cases: int = 0
+    approved_cases: int = 0
+
+    partition_counts: dict[str, int] = field(
+        default_factory=dict
+    )
+
+    verified_backups: int = 0
+
+    errors: list[str] = field(
+        default_factory=list
+    )
+
+    warnings: list[str] = field(
+        default_factory=list
+    )
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def verify_registry_backups(
+    history_path: str | Path,
+) -> tuple[int, list[str]]:
+    """Verify content-addressed registry revisions."""
+
+    history = Path(history_path)
+
+    verified = 0
+    errors = []
+
+    if not history.exists():
+        return verified, errors
+
+    if not history.is_dir():
+        return 0, [
+            f"Registry history is not a directory: {history}"
+        ]
+
+    for path in sorted(history.glob("registry_*.json")):
+
+        match = BACKUP_PATTERN.fullmatch(
+            path.name
+        )
+
+        if match is None:
+            errors.append(
+                f"Invalid backup filename: {path.name}"
+            )
+            continue
+
+        expected_hash = match.group(1)
+
+        try:
+            actual_hash = hashlib.sha256(
+                path.read_bytes()
+            ).hexdigest()
+
+        except OSError as exc:
+            errors.append(
+                f"Unable to read backup: {path.name}: {exc}"
+            )
+            continue
+
+        if actual_hash != expected_hash:
+            errors.append(
+                f"Backup checksum mismatch: {path.name}"
+            )
+            continue
+
+        verified += 1
+
+    return verified, errors
+
+
+def find_temporary_artifacts(
+    dataset_root: str | Path,
+) -> list[Path]:
+    """Identify temporary registry files and locks."""
+
+    root = Path(dataset_root)
+
+    patterns = (
+        "*.tmp",
+        "*.lock",
+        ".registry_preview_*.json",
+        ".registry_write_*",
+    )
+
+    artifacts = set()
+
+    for pattern in patterns:
+        artifacts.update(
+            path
+            for path in root.rglob(pattern)
+            if path.is_file()
+        )
+
+    return sorted(artifacts)
+
+
+def verify_repository_integrity(
+    project_root: str | Path,
+    *,
+    require_history: bool = False,
+) -> RepositoryIntegrityReport:
+    """Validate active releases and repository artifacts."""
+
+    root = Path(project_root).resolve()
+
+    dataset_root = root / "datasets"
+    registry = dataset_root / "registry.json"
+
+    report = RepositoryIntegrityReport()
+
+    if not registry.is_file():
+        report.errors.append(
+            f"Dataset registry missing: {registry}"
+        )
+        return report
+
+    try:
+        readiness = check_release_readiness(
+            registry,
+            profile="mvp",
+        )
+
+        report.active_cases = readiness.total_cases
+        report.approved_cases = readiness.approved_cases
+
+        report.partition_counts = (
+            readiness.partition_counts
+        )
+
+        report.errors.extend(readiness.errors)
+        report.warnings.extend(readiness.warnings)
+
+        if not readiness.ready:
+            report.errors.append(
+                "Active dataset readiness failed"
+            )
+
+    except Exception as exc:
+        report.errors.append(
+            f"Dataset validation failed: {exc}"
+        )
+
+    verified, backup_errors = verify_registry_backups(
+        dataset_root / "registry_history"
+    )
+
+    report.verified_backups = verified
+    report.errors.extend(backup_errors)
+
+    if require_history and verified == 0:
+        report.errors.append(
+            "No verified registry revision backups"
+        )
+
+    artifacts = find_temporary_artifacts(
+        dataset_root
+    )
+
+    for artifact in artifacts:
+        report.errors.append(
+            f"Temporary artifact detected: "
+            f"{artifact.relative_to(root)}"
+        )
+
+    report.valid = not report.errors
+
+    return report
+
+
+================================================================================
+FILE: src\alfred_pro\datasets\integrity.py
+================================================================================
+"""Collection-level integrity checks for golden datasets."""
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from enum import Enum
+
+from alfred_pro.datasets.schema import GoldenTestCase
+
+
+class IssueSeverity(str, Enum):
+    ERROR = "error"
+    WARNING = "warning"
+
+
+class IssueCode(str, Enum):
+    DUPLICATE_ID = "duplicate_id"
+    DUPLICATE_CASE = "duplicate_case"
+    CONFLICTING_REFERENCE = "conflicting_reference"
+    MIXED_VERSIONS = "mixed_versions"
+    EMPTY_RULE = "empty_rule"
+
+
+@dataclass(frozen=True)
+class IntegrityIssue:
+    code: IssueCode
+    severity: IssueSeverity
+    message: str
+    case_ids: tuple[str, ...] = ()
+
+
+@dataclass
+class IntegrityReport:
+    total_cases: int
+    issues: list[IntegrityIssue] = field(default_factory=list)
+
+    @property
+    def is_valid(self) -> bool:
+        return not any(
+            issue.severity == IssueSeverity.ERROR
+            for issue in self.issues
+        )
+
+    @property
+    def error_count(self) -> int:
+        return sum(
+            issue.severity == IssueSeverity.ERROR
+            for issue in self.issues
+        )
+
+    @property
+    def warning_count(self) -> int:
+        return sum(
+            issue.severity == IssueSeverity.WARNING
+            for issue in self.issues
+        )
+
+
+def _normalize(text: str) -> str:
+    """Normalize whitespace and case for comparisons."""
+    return " ".join(text.casefold().split())
+
+
+def _input_key(case: GoldenTestCase) -> tuple:
+    """Build a comparable representation of the test input."""
+    return (
+        _normalize(case.input_prompt or ""),
+        tuple(
+            (message.role, _normalize(message.content))
+            for message in case.conversation
+        ),
+    )
+
+
+def _reference_key(case: GoldenTestCase) -> str:
+    """Normalize the reference answer."""
+    return _normalize(case.reference_response or "")
+
+
+def validate_dataset_integrity(
+    cases: list[GoldenTestCase],
+) -> IntegrityReport:
+    """Validate relationships across dataset records."""
+
+    report = IntegrityReport(total_cases=len(cases))
+
+    by_id = defaultdict(list)
+    by_input = defaultdict(list)
+    versions = set()
+
+    for case in cases:
+        by_id[case.test_case_id].append(case)
+        by_input[_input_key(case)].append(case)
+        versions.add(case.dataset_version)
+
+        rules = (
+            case.evaluation_criteria
+            + case.applicable_evaluators
+        )
+
+        if any(not rule.strip() for rule in rules):
+            report.issues.append(
+                IntegrityIssue(
+                    code=IssueCode.EMPTY_RULE,
+                    severity=IssueSeverity.ERROR,
+                    message="Empty evaluation rule detected.",
+                    case_ids=(case.test_case_id,),
+                )
+            )
+
+    for case_id, group in by_id.items():
+        if len(group) > 1:
+            report.issues.append(
+                IntegrityIssue(
+                    code=IssueCode.DUPLICATE_ID,
+                    severity=IssueSeverity.ERROR,
+                    message=f"Duplicate case ID: {case_id}",
+                    case_ids=(case_id,),
+                )
+            )
+
+    for group in by_input.values():
+        if len(group) < 2:
+            continue
+
+        references = {
+            _reference_key(case)
+            for case in group
+        }
+
+        case_ids = tuple(
+            case.test_case_id for case in group
+        )
+
+        if len(references) > 1:
+            report.issues.append(
+                IntegrityIssue(
+                    code=IssueCode.CONFLICTING_REFERENCE,
+                    severity=IssueSeverity.ERROR,
+                    message=(
+                        "Identical inputs have different "
+                        "reference responses."
+                    ),
+                    case_ids=case_ids,
+                )
+            )
+        else:
+            report.issues.append(
+                IntegrityIssue(
+                    code=IssueCode.DUPLICATE_CASE,
+                    severity=IssueSeverity.WARNING,
+                    message=(
+                        "Potential duplicate evaluation cases."
+                    ),
+                    case_ids=case_ids,
+                )
+            )
+
+    if len(versions) > 1:
+        report.issues.append(
+            IntegrityIssue(
+                code=IssueCode.MIXED_VERSIONS,
+                severity=IssueSeverity.ERROR,
+                message=(
+                    "Dataset contains multiple versions: "
+                    + ", ".join(sorted(versions))
+                ),
+            )
+        )
+
+    return report
+
+
+================================================================================
+FILE: tests\unit\test_registry_store.py
+================================================================================
+"""Tests for atomic registry updates and rollback protection."""
+
+import json
+
+import pytest
+
+from alfred_pro.datasets import registry_store as store
+
+
+@pytest.fixture
+def registry_fixture(tmp_path, monkeypatch):
+    registry = tmp_path / "registry.json"
+
+    original = {
+        "schema_version": "1.0.0",
+        "active": {
+            "golden": [],
+            "calibration": [],
+            "holdout": [],
+        },
+        "drafts": {
+            "golden": [
+                "golden/batch_draft.json"
+            ],
+            "calibration": [],
+            "holdout": [],
+        },
+        "archived": [],
+    }
+
+    proposal = {
+        "schema_version": "1.0.0",
+        "active": {
+            "golden": [
+                {
+                    "path": "golden/approved.json",
+                    "manifest": (
+                        "golden/approved_manifest.json"
+                    ),
+                    "version": "1.0.0",
+                }
+            ],
+            "calibration": [],
+            "holdout": [],
+        },
+        "drafts": {
+            "golden": [],
+            "calibration": [],
+            "holdout": [],
+        },
+        "archived": [
+            "golden/batch_draft.json"
+        ],
+    }
+
+    registry.write_text(
+        json.dumps(original, indent=2),
+        encoding="utf-8",
+    )
+
+    def mock_validate(path, data):
+        active = len(
+            data["active"]["golden"]
+        )
+
+        return active, {
+            "golden": active,
+            "calibration": 0,
+            "holdout": 0,
+        }
+
+    monkeypatch.setattr(
+        store,
+        "validate_registry_proposal",
+        mock_validate,
+    )
+
+    return registry, original, proposal
+
+
+def test_registry_fingerprint_is_deterministic(
+    registry_fixture,
+):
+    registry, _, _ = registry_fixture
+
+    first = store.read_registry_snapshot(
+        registry
+    )
+
+    second = store.read_registry_snapshot(
+        registry
+    )
+
+    assert first.sha256 == second.sha256
+    assert len(first.sha256) == 64
+
+
+def test_successful_registry_publication(
+    registry_fixture,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    result = store.publish_registry(
+        registry,
+        proposal,
+        snapshot.sha256,
+    )
+
+    assert result.changed
+
+    assert json.loads(
+        registry.read_text(encoding="utf-8")
+    ) == proposal
+
+    assert result.active_cases == 1
+
+    assert (
+        result.current_sha256
+        != result.previous_sha256
+    )
+
+
+def test_original_revision_is_preserved(
+    registry_fixture,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    result = store.publish_registry(
+        registry,
+        proposal,
+        snapshot.sha256,
+    )
+
+    assert result.backup_path.is_file()
+
+    assert (
+        result.backup_path.read_bytes()
+        == snapshot.content
+    )
+
+
+def test_repeated_publication_is_idempotent(
+    registry_fixture,
+):
+    registry, _, proposal = registry_fixture
+
+    first_snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    store.publish_registry(
+        registry,
+        proposal,
+        first_snapshot.sha256,
+    )
+
+    current = store.read_registry_snapshot(
+        registry
+    )
+
+    result = store.publish_registry(
+        registry,
+        proposal,
+        current.sha256,
+    )
+
+    assert not result.changed
+    assert result.backup_path is None
+
+    assert (
+        registry.read_bytes()
+        == current.content
+    )
+
+    history = registry.parent / "registry_history"
+
+    assert len(
+        list(history.glob("registry_*.json"))
+    ) == 1
+
+
+def test_unchanged_registry_creates_no_backup(
+    registry_fixture,
+):
+    registry, original, _ = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    result = store.publish_registry(
+        registry,
+        original,
+        snapshot.sha256,
+    )
+
+    assert not result.changed
+    assert result.backup_path is None
+
+    assert not (
+        registry.parent / "registry_history"
+    ).exists()
+
+
+def test_stale_fingerprint_rejected(
+    registry_fixture,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    with registry.open(
+        "a", encoding="utf-8"
+    ) as file:
+        file.write("\n")
+
+    modified = registry.read_bytes()
+
+    with pytest.raises(
+        store.RegistryConflictError,
+        match="changed after",
+    ):
+        store.publish_registry(
+            registry,
+            proposal,
+            snapshot.sha256,
+        )
+
+    assert registry.read_bytes() == modified
+
+
+def test_existing_writer_lock_rejected(
+    registry_fixture,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    lock = registry.with_name(
+        registry.name + ".lock"
+    )
+
+    lock.write_text(
+        "another writer",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        store.RegistryLockedError,
+    ):
+        store.publish_registry(
+            registry,
+            proposal,
+            snapshot.sha256,
+        )
+
+    assert lock.exists()
+    assert registry.read_bytes() == snapshot.content
+
+
+def test_invalid_proposal_preserves_registry(
+    registry_fixture,
+    monkeypatch,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    def reject(*args, **kwargs):
+        raise ValueError(
+            "Invalid registry proposal"
+        )
+
+    monkeypatch.setattr(
+        store,
+        "validate_registry_proposal",
+        reject,
+    )
+
+    with pytest.raises(
+        store.RegistryUpdateError,
+        match="proposal rejected",
+    ):
+        store.publish_registry(
+            registry,
+            proposal,
+            snapshot.sha256,
+        )
+
+    assert registry.read_bytes() == snapshot.content
+
+    assert not (
+        registry.parent / "registry_history"
+    ).exists()
+
+
+def test_existing_identical_backup_is_reused(
+    registry_fixture,
+):
+    registry, _, _ = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    first = store.preserve_registry_backup(
+        registry,
+        snapshot,
+    )
+
+    second = store.preserve_registry_backup(
+        registry,
+        snapshot,
+    )
+
+    assert first == second
+
+    assert (
+        second.read_bytes()
+        == snapshot.content
+    )
+
+
+def test_conflicting_backup_not_overwritten(
+    registry_fixture,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    history = registry.parent / "registry_history"
+
+    history.mkdir()
+
+    backup = history / (
+        f"registry_{snapshot.sha256}.json"
+    )
+
+    backup.write_bytes(b"conflicting content")
+
+    with pytest.raises(
+        store.RegistryUpdateError,
+        match="Conflicting registry backup",
+    ):
+        store.publish_registry(
+            registry,
+            proposal,
+            snapshot.sha256,
+        )
+
+    assert backup.read_bytes() == b"conflicting content"
+
+    assert registry.read_bytes() == snapshot.content
+
+
+def test_atomic_replace_failure_preserves_registry(
+    registry_fixture,
+    monkeypatch,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    def fail_replace(*args, **kwargs):
+        raise OSError(
+            "Simulated replacement failure"
+        )
+
+    monkeypatch.setattr(
+        store.os,
+        "replace",
+        fail_replace,
+    )
+
+    with pytest.raises(
+        store.RegistryUpdateError,
+        match="publication failed",
+    ):
+        store.publish_registry(
+            registry,
+            proposal,
+            snapshot.sha256,
+        )
+
+    assert registry.read_bytes() == snapshot.content
+
+
+def test_post_publication_failure_rolls_back(
+    registry_fixture,
+    monkeypatch,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    def fail_verification(*args, **kwargs):
+        raise ValueError(
+            "Simulated verification failure"
+        )
+
+    monkeypatch.setattr(
+        store,
+        "verify_published_registry",
+        fail_verification,
+    )
+
+    with pytest.raises(
+        store.RegistryUpdateError,
+        match="Original registry restored",
+    ):
+        store.publish_registry(
+            registry,
+            proposal,
+            snapshot.sha256,
+        )
+
+    restored = store.read_registry_snapshot(
+        registry
+    )
+
+    assert restored.content == snapshot.content
+    assert restored.sha256 == snapshot.sha256
+
+
+def test_external_edit_prevents_unsafe_rollback(
+    registry_fixture,
+    monkeypatch,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    external_content = b'{"external_edit": true}'
+
+    def external_edit_then_fail(path, content):
+        path.write_bytes(external_content)
+
+        raise ValueError(
+            "Registry modified externally"
+        )
+
+    monkeypatch.setattr(
+        store,
+        "verify_published_registry",
+        external_edit_then_fail,
+    )
+
+    with pytest.raises(
+        store.RegistryUpdateError,
+        match="Automatic rollback could not",
+    ):
+        store.publish_registry(
+            registry,
+            proposal,
+            snapshot.sha256,
+        )
+
+    assert registry.read_bytes() == external_content
+
+    backup = (
+        registry.parent
+        / "registry_history"
+        / f"registry_{snapshot.sha256}.json"
+    )
+
+    assert backup.read_bytes() == snapshot.content
+
+
+def test_lock_released_after_failure(
+    registry_fixture,
+    monkeypatch,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    def reject(*args, **kwargs):
+        raise ValueError("Rejected proposal")
+
+    monkeypatch.setattr(
+        store,
+        "validate_registry_proposal",
+        reject,
+    )
+
+    with pytest.raises(
+        store.RegistryUpdateError
+    ):
+        store.publish_registry(
+            registry,
+            proposal,
+            snapshot.sha256,
+        )
+
+    assert not registry.with_name(
+        registry.name + ".lock"
+    ).exists()
+
+
+def test_temporary_files_cleaned(
+    registry_fixture,
+):
+    registry, _, proposal = registry_fixture
+
+    snapshot = store.read_registry_snapshot(
+        registry
+    )
+
+    store.publish_registry(
+        registry,
+        proposal,
+        snapshot.sha256,
+    )
+
+    assert not list(
+        registry.parent.rglob("*.tmp")
+    )
+
+    assert not registry.with_name(
+        registry.name + ".lock"
+    ).exists()
+
+
+def test_invalid_registry_rejected(tmp_path):
+    registry = tmp_path / "registry.json"
+
+    registry.write_text(
+        "",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        store.RegistryUpdateError,
+        match="Unable to read registry",
+    ):
+        store.read_registry_snapshot(registry)
+
+
+================================================================================
+FILE: datasets\registry.json
+================================================================================
+{
+  "schema_version": "1.0.0",
+  "active": {
+    "golden": [
+      {
+        "path": "golden/batch_001_approved_v1.json",
+        "manifest": "golden/batch_001_approved_v1_manifest.json",
+        "version": "1.0.0"
+      },
+      {
+        "path": "golden/batch_002_approved_v1.json",
+        "manifest": "golden/batch_002_approved_v1_manifest.json",
+        "version": "1.1.0"
+      }
+    ],
+    "calibration": [
+      {
+        "path": "calibration/batch_001_approved_v1.json",
+        "manifest": "calibration/batch_001_approved_v1_manifest.json",
+        "version": "1.1.0"
+      }
+    ],
+    "holdout": [
+      {
+        "path": "holdout/batch_001_approved_v1.json",
+        "manifest": "holdout/batch_001_approved_v1_manifest.json",
+        "version": "1.1.0"
+      }
+    ]
+  },
+  "drafts": {
+    "golden": [],
+    "calibration": [],
+    "holdout": []
+  },
+  "archived": [
+    "golden/batch_001_draft.json",
+    "golden/sample_v1.json",
+    "golden/batch_002_draft.json",
+    "calibration/batch_001_draft.json",
+    "holdout/batch_001_draft.json"
+  ]
+}

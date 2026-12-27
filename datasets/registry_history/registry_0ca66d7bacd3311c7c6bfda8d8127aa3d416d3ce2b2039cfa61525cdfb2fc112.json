@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0.0",
+  "active": {
+    "golden": [
+      {
+        "path": "golden/batch_001_approved_v1.json",
+        "manifest": "golden/batch_001_approved_v1_manifest.json",
+        "version": "1.0.0"
+      },
+      {
+        "path": "golden/batch_002_approved_v1.json",
+        "manifest": "golden/batch_002_approved_v1_manifest.json",
+        "version": "1.1.0"
+      }
+    ],
+    "calibration": [
+      {
+        "path": "calibration/batch_001_approved_v1.json",
+        "manifest": "calibration/batch_001_approved_v1_manifest.json",
+        "version": "1.1.0"
+      }
+    ],
+    "holdout": [
+      {
+        "path": "holdout/batch_001_approved_v1.json",
+        "manifest": "holdout/batch_001_approved_v1_manifest.json",
+        "version": "1.1.0"
+      }
+    ]
+  },
+  "drafts": {
+    "golden": [
+      "golden/batch_003_draft.json",
+      "golden/batch_004_draft.json",
+      "golden/batch_005_draft.json",
+      "golden/batch_006_draft.json"
+    ],
+    "calibration": [
+      "calibration/batch_003_draft.json",
+      "calibration/batch_004_draft.json",
+      "calibration/batch_005_draft.json",
+      "calibration/batch_006_draft.json"
+    ],
+    "holdout": [
+      "holdout/batch_003_draft.json",
+      "holdout/batch_004_draft.json",
+      "holdout/batch_005_draft.json",
+      "holdout/batch_006_draft.json"
+    ]
+  },
+  "archived": [
+    "golden/batch_001_draft.json",
+    "golden/sample_v1.json",
+    "golden/batch_002_draft.json",
+    "calibration/batch_001_draft.json",
+    "holdout/batch_001_draft.json"
+  ]
+}

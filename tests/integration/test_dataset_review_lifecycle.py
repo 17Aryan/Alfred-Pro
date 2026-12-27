@@ -403,14 +403,35 @@ def test_complete_dataset_review_lifecycle(
 
     assert not prepared.human_validation_complete
 
-    expected_count = (
-        environment["active_count"] + len(drafts)
+    registered_dataset_paths = {
+    Path(path).resolve()
+        for path in registered_paths(
+            environment["registry"],
+            include_drafts=True,
+        )
+    }
+
+    screening_paths = registered_dataset_paths | {
+        Path(candidate).resolve()
+    }
+
+    expected_count = sum(
+        len(load_dataset(path))
+        for path in screening_paths
     )
 
-    assert prepared.screening_cases == expected_count
-
-    assert prepared.compared_pairs == (
+    expected_pairs = (
         expected_count * (expected_count - 1) // 2
+    )
+
+    assert prepared.screening_cases == expected_count, (
+        f"Expected {expected_count} screening records, "
+        f"received {prepared.screening_cases}"
+    )
+
+    assert prepared.compared_pairs == expected_pairs, (
+        f"Expected {expected_pairs} pairwise comparisons, "
+        f"received {prepared.compared_pairs}"
     )
 
     simulate_human_decisions(prepared)

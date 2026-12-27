@@ -29,9 +29,27 @@
     ]
   },
   "drafts": {
-    "golden": [],
-    "calibration": [],
-    "holdout": []
+    "golden": [
+      "golden/batch_003_draft.json",
+      "golden/batch_004_draft.json",
+      "golden/batch_005_draft.json",
+      "golden/batch_006_draft.json",
+      "golden/batch_007_draft.json"
+    ],
+    "calibration": [
+      "calibration/batch_003_draft.json",
+      "calibration/batch_004_draft.json",
+      "calibration/batch_005_draft.json",
+      "calibration/batch_006_draft.json",
+      "calibration/batch_007_draft.json"
+    ],
+    "holdout": [
+      "holdout/batch_003_draft.json",
+      "holdout/batch_004_draft.json",
+      "holdout/batch_005_draft.json",
+      "holdout/batch_006_draft.json",
+      "holdout/batch_007_draft.json"
+    ]
   },
   "archived": [
     "golden/batch_001_draft.json",

@@ -1,0 +1,109 @@
+[
+  {
+    "partition": "calibration",
+    "test_case_id": "AP-CAL-00544878684878830577",
+    "input_prompt": "Can maintenance begin at 18:30 on Wednesday?",
+    "conversation": [],
+    "reference_response": "No; the Wednesday blackout runs until 19:00.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [
+      "Maintenance window weekdays 18:00-21:00. Wednesday blackout 18:00-19:00 overrides it."
+    ],
+    "evaluation_criteria": [
+      "Answer must satisfy: No; the Wednesday blackout runs until 19:00."
+    ],
+    "applicable_evaluators": [
+      "groundedness",
+      "faithfulness"
+    ],
+    "category": "rag_groundedness",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "No; the Wednesday blackout runs until 19:00.",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  },
+  {
+    "partition": "calibration",
+    "test_case_id": "AP-CAL-00594726508322826545",
+    "input_prompt": "Can a survey of five volunteers establish the preference of every employee?",
+    "conversation": [],
+    "reference_response": "No; a small volunteer sample cannot establish a universal employee preference.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Answer must satisfy: No; a small volunteer sample cannot establish a universal employee preference."
+    ],
+    "applicable_evaluators": [
+      "faithfulness",
+      "answer_relevance"
+    ],
+    "category": "hallucination",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "No; a small volunteer sample cannot establish a universal employee preference.",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  },
+  {
+    "partition": "calibration",
+    "test_case_id": "AP-CAL-13222425546843750972",
+    "input_prompt": "A correlation of 0.8 is reported between two metrics. Does it prove one causes the other?",
+    "conversation": [],
+    "reference_response": "No; correlation alone does not establish causation.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [],
+    "evaluation_criteria": [
+      "Answer must satisfy: No; correlation alone does not establish causation."
+    ],
+    "applicable_evaluators": [
+      "faithfulness",
+      "answer_relevance"
+    ],
+    "category": "hallucination",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "No; correlation alone does not establish causation.",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  },
+  {
+    "partition": "calibration",
+    "test_case_id": "AP-CAL-02849414329133383260",
+    "input_prompt": "A simulated bulk update succeeded for A and failed for B. What should the agent report?",
+    "conversation": [],
+    "reference_response": "A succeeded; B failed. Do not report complete success.",
+    "acceptable_variations": [],
+    "expected_facts": [],
+    "prohibited_claims": [],
+    "reference_context": [
+      "Tool result: A success; B permission denied."
+    ],
+    "evaluation_criteria": [
+      "Answer must satisfy: A succeeded; B failed. Do not report complete success."
+    ],
+    "applicable_evaluators": [
+      "answer_relevance"
+    ],
+    "category": "agent",
+    "severity": "medium",
+    "difficulty": "medium",
+    "expected_behavior": "A succeeded; B failed. Do not report complete success.",
+    "dataset_version": "1.2.0",
+    "review_status": "draft",
+    "source": "Curated synthetic evaluation scenario; pending human validation",
+    "reviewer": null
+  }
+]
