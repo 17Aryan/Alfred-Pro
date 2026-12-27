@@ -15,7 +15,10 @@ from alfred_pro.datasets.promotion import (
 from alfred_pro.datasets.registry_store import (
     RegistryUpdateError,
 )
-
+from alfred_pro.datasets.release_guard import (
+    ReleaseGuardError,
+    block_legacy_publication,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "datasets" / "registry.json"
@@ -98,6 +101,10 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.apply:
+            block_legacy_publication(
+                "activate_approved_releases"
+            )
         result = activate_releases(
             registry_path=REGISTRY,
             promotions=PROMOTIONS,
@@ -106,6 +113,7 @@ def main(argv=None) -> int:
         )
 
     except (
+        ReleaseGuardError,
         DatasetPromotionError,
         RegistryUpdateError,
         OSError,

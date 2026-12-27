@@ -11,7 +11,9 @@ from alfred_pro.datasets.versioning import (
     save_manifest,
     verify_manifest,
 )
-
+from alfred_pro.datasets.release_guard import (
+    block_legacy_publication,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,6 +64,9 @@ def main():
     if MANIFEST.exists():
         print("Existing release manifest found. Verifying...")
     else:
+        block_legacy_publication(
+            "release_golden_dataset"
+        )
         manifest = create_manifest(
             dataset_path=DATASET,
             dataset_name="alfred-golden-batch-001",

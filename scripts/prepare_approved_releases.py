@@ -13,7 +13,9 @@ from alfred_pro.datasets.partitioning import (
     validate_partitions,
 )
 from alfred_pro.datasets.registry import registered_paths
-
+from alfred_pro.datasets.release_guard import (
+    block_legacy_publication,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASETS = ROOT / "datasets"
@@ -43,6 +45,10 @@ def manifest_path_for(path: Path) -> Path:
 
 
 def main():
+    block_legacy_publication(
+        "prepare_approved_releases"
+    )
+
     active_paths = {
         Path(path).resolve()
         for path in registered_paths(

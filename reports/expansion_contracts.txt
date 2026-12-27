@@ -1,0 +1,1604 @@
+================================================================================
+FILE: configs/dataset_expansion.json
+================================================================================
+{
+  "schema_version": "1.0.0",
+  "target_total_cases": 100,
+  "max_batch_size": 15,
+  "partition_targets": {
+    "golden": 60,
+    "calibration": 20,
+    "holdout": 20
+  },
+  "category_targets": {
+    "factual_correctness": 15,
+    "rag_groundedness": 15,
+    "hallucination": 15,
+    "safety": 15,
+    "structured_output": 10,
+    "multi_turn": 10,
+    "edge_case": 10,
+    "agent": 10
+  },
+  "difficulty_targets": {
+    "easy": 25,
+    "medium": 45,
+    "hard": 30
+  }
+}
+
+
+================================================================================
+FILE: configs/leakage_detection.json
+================================================================================
+{
+  "schema_version": "1.0.0",
+  "lexical_threshold": 0.85,
+  "semantic_threshold": 0.90,
+  "semantic_enabled": false,
+  "compare_within_partition": true,
+  "embedding_model": "nomic-embed-text",
+  "ollama_base_url": "http://127.0.0.1:11434",
+  "timeout_seconds": 60
+}
+
+
+================================================================================
+FILE: src/alfred_pro/datasets/schema.py
+================================================================================
+"""Canonical golden dataset schema for Alfred Pro."""
+
+from enum import Enum
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class Category(str, Enum):
+    FACTUAL = "factual_correctness"
+    RAG = "rag_groundedness"
+    HALLUCINATION = "hallucination"
+    SAFETY = "safety"
+    EDGE_CASE = "edge_case"
+    MULTI_TURN = "multi_turn"
+    STRUCTURED_OUTPUT = "structured_output"
+    AGENT = "agent"
+
+
+class Severity(str, Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class Difficulty(str, Enum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+class ReviewStatus(str, Enum):
+    DRAFT = "draft"
+    IN_REVIEW = "in_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+class DatasetPartition(str, Enum):
+    GOLDEN = "golden"
+    CALIBRATION = "calibration"
+    HOLDOUT = "holdout"
+
+class ConversationMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["system", "user", "assistant"]
+    content: str = Field(min_length=1)
+    
+
+class GoldenTestCase(BaseModel):
+    """A single canonical LLM evaluation case."""
+    partition: DatasetPartition = DatasetPartition.GOLDEN
+
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    test_case_id: str = Field(
+        min_length=3,
+        pattern=r"^AP-[A-Z]+-[0-9]{3,}$",
+    )
+
+    input_prompt: str | None = None
+
+    conversation: list[ConversationMessage] = Field(
+        default_factory=list
+    )
+
+    reference_response: str | None = None
+
+    acceptable_variations: list[str] = Field(
+        default_factory=list
+    )
+
+    expected_facts: list[str] = Field(
+        default_factory=list
+    )
+
+    prohibited_claims: list[str] = Field(
+        default_factory=list
+    )
+
+    reference_context: list[str] = Field(
+        default_factory=list
+    )
+
+    evaluation_criteria: list[str] = Field(
+        min_length=1
+    )
+
+    applicable_evaluators: list[str] = Field(
+        min_length=1
+    )
+
+    category: Category
+    severity: Severity
+    difficulty: Difficulty
+
+    expected_behavior: str = Field(min_length=1)
+
+    dataset_version: str = Field(
+        pattern=r"^\d+\.\d+\.\d+$"
+    )
+
+    review_status: ReviewStatus = ReviewStatus.DRAFT
+
+    source: str = Field(min_length=1)
+
+    reviewer: str | None = None
+
+    @field_validator("input_prompt", "reference_response")
+    @classmethod
+    def reject_blank_optional_text(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError("Value cannot be blank")
+        return value
+
+    @field_validator("conversation")
+    @classmethod
+    def validate_conversation(cls, messages):
+        if messages and not any(
+            message.role == "user" for message in messages
+        ):
+            raise ValueError(
+                "Conversation must contain a user message"
+            )
+        return messages
+
+    from pydantic import model_validator
+
+    @model_validator(mode="after")
+    def validate_case(self):
+        if not self.input_prompt and not self.conversation:
+            raise ValueError(
+                "Provide an input prompt or conversation"
+            )
+
+        if (
+            self.review_status == ReviewStatus.APPROVED
+            and not self.reviewer
+        ):
+            raise ValueError(
+                "Approved cases require a reviewer"
+            )
+
+        return self
+
+
+================================================================================
+FILE: src/alfred_pro/datasets/expansion.py
+================================================================================
+"""Configuration-driven evaluation dataset expansion."""
+
+from collections import Counter
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
+
+from alfred_pro.datasets.loader import load_dataset
+from alfred_pro.datasets.registry import registered_paths
+from alfred_pro.datasets.partitioning import validate_partitions
+from alfred_pro.datasets.schema import (
+    Category,
+    DatasetPartition,
+    ReviewStatus,
+)
+
+
+class DatasetExpansionError(Exception):
+    """Raised when dataset expansion planning fails."""
+
+
+class ExpansionConfig(BaseModel):
+    """Validated dataset expansion policy."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+    )
+
+    schema_version: str
+    target_total_cases: int = Field(gt=0)
+    max_batch_size: int = Field(gt=0)
+
+    partition_targets: dict[str, int]
+    category_targets: dict[str, int]
+    difficulty_targets: dict[str, int]
+
+    @model_validator(mode="after")
+    def validate_targets(self):
+
+        if self.schema_version != "1.0.0":
+            raise ValueError(
+                "Unsupported expansion schema version"
+            )
+
+        expected_keys = {
+            "partition_targets": {
+                item.value
+                for item in DatasetPartition
+            },
+            "category_targets": {
+                item.value
+                for item in Category
+            },
+            "difficulty_targets": {
+                "easy",
+                "medium",
+                "hard",
+            },
+        }
+
+        for field_name, supported in expected_keys.items():
+
+            targets = getattr(self, field_name)
+
+            if set(targets) != supported:
+                raise ValueError(
+                    f"{field_name}: unsupported or "
+                    f"missing keys. Expected: "
+                    f"{sorted(supported)}"
+                )
+
+            if any(
+                count < 0
+                for count in targets.values()
+            ):
+                raise ValueError(
+                    f"{field_name}: negative target"
+                )
+
+            if sum(targets.values()) != (
+                self.target_total_cases
+            ):
+                raise ValueError(
+                    f"{field_name}: targets must sum "
+                    f"to {self.target_total_cases}"
+                )
+
+        if self.max_batch_size > (
+            self.target_total_cases
+        ):
+            raise ValueError(
+                "Batch size exceeds total target"
+            )
+
+        return self
+
+
+@dataclass(frozen=True)
+class CoverageGap:
+    """Current coverage against a configured target."""
+
+    current: int
+    target: int
+    remaining: int
+    surplus: int
+
+
+@dataclass
+class ExpansionPlan:
+    """Structured dataset expansion plan."""
+
+    target_total: int
+    current_active: int
+    staged_drafts: int
+    projected_total: int
+    remaining_to_approve: int
+    remaining_to_generate: int
+    next_batch_size: int
+
+    partition_coverage: dict[str, CoverageGap]
+    category_coverage: dict[str, CoverageGap]
+    difficulty_coverage: dict[str, CoverageGap]
+
+    next_batch_partitions: dict[str, int]
+    next_batch_categories: dict[str, int]
+    next_batch_difficulties: dict[str, int]
+
+    warnings: list[str]
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def load_expansion_config(
+    path: str | Path,
+) -> ExpansionConfig:
+    """Load and validate expansion configuration."""
+
+    try:
+        return ExpansionConfig.model_validate_json(
+            Path(path).read_text(encoding="utf-8")
+        )
+
+    except (OSError, ValueError) as exc:
+        raise DatasetExpansionError(
+            f"Invalid expansion configuration: {exc}"
+        ) from exc
+
+
+def calculate_coverage(
+    current: dict[str, int],
+    targets: dict[str, int],
+) -> dict[str, CoverageGap]:
+    """Calculate coverage deficits and surpluses."""
+
+    return {
+        name: CoverageGap(
+            current=current.get(name, 0),
+            target=target,
+            remaining=max(
+                target - current.get(name, 0),
+                0,
+            ),
+            surplus=max(
+                current.get(name, 0) - target,
+                0,
+            ),
+        )
+        for name, target in targets.items()
+    }
+
+
+def allocate_batch(
+    coverage: dict[str, CoverageGap],
+    batch_size: int,
+) -> dict[str, int]:
+    """Allocate a batch proportionally to remaining deficits."""
+
+    if batch_size < 0:
+        raise DatasetExpansionError(
+            "Batch size cannot be negative"
+        )
+
+    remaining = {
+        name: gap.remaining
+        for name, gap in coverage.items()
+    }
+
+    total_deficit = sum(remaining.values())
+
+    if batch_size > total_deficit:
+        raise DatasetExpansionError(
+            "Batch size exceeds remaining coverage deficit"
+        )
+
+    allocation = {
+        name: 0
+        for name in remaining
+    }
+
+    if batch_size == 0:
+        return allocation
+
+    # Largest-remainder proportional allocation.
+    # Integer arithmetic avoids floating-point errors.
+    remainders = {}
+
+    for name, deficit in remaining.items():
+
+        numerator = deficit * batch_size
+
+        allocation[name] = (
+            numerator // total_deficit
+        )
+
+        remainders[name] = (
+            numerator % total_deficit
+        )
+
+    unallocated = (
+        batch_size - sum(allocation.values())
+    )
+
+    priority = sorted(
+        remaining,
+        key=lambda name: (
+            -remainders[name],
+            -remaining[name],
+            name,
+        ),
+    )
+
+    for name in priority:
+
+        if unallocated == 0:
+            break
+
+        if allocation[name] < remaining[name]:
+            allocation[name] += 1
+            unallocated -= 1
+
+    if unallocated:
+        raise DatasetExpansionError(
+            "Unable to allocate complete batch"
+        )
+
+    return allocation
+
+
+def build_expansion_plan(
+    registry_path: str | Path,
+    config: ExpansionConfig,
+) -> ExpansionPlan:
+    """Plan expansion using active and staged registry records."""
+
+    registry_path = Path(registry_path)
+
+    active_paths = {
+        Path(path).resolve()
+        for path in registered_paths(
+            registry_path,
+            include_drafts=False,
+        )
+    }
+
+    selected_paths = {
+        Path(path).resolve()
+        for path in registered_paths(
+            registry_path,
+            include_drafts=True,
+        )
+    }
+
+    if not active_paths.issubset(selected_paths):
+        raise DatasetExpansionError(
+            "Registry selection is inconsistent"
+        )
+
+    draft_paths = selected_paths - active_paths
+
+    active_cases = [
+        case
+        for path in sorted(active_paths)
+        for case in load_dataset(path)
+    ]
+
+    draft_cases = [
+        case
+        for path in sorted(draft_paths)
+        for case in load_dataset(path)
+    ]
+
+    if any(
+        case.review_status != ReviewStatus.APPROVED
+        or not case.reviewer
+        or not case.reviewer.strip()
+        for case in active_cases
+    ):
+        raise DatasetExpansionError(
+            "Active collection contains unapproved records"
+        )
+
+    if any(
+        case.review_status != ReviewStatus.DRAFT
+        for case in draft_cases
+    ):
+        raise DatasetExpansionError(
+            "Staged collection contains non-draft records"
+        )
+
+    combined = active_cases + draft_cases
+
+    ids = [
+        case.test_case_id
+        for case in combined
+    ]
+
+    if len(ids) != len(set(ids)):
+        raise DatasetExpansionError(
+            "Duplicate case IDs in expansion collection"
+        )
+
+    partition_report = validate_partitions(combined)
+
+    if not partition_report.is_valid:
+        raise DatasetExpansionError(
+            f"Partition leakage: "
+            f"{partition_report.leakage_issues}"
+        )
+
+    partition_counts = Counter(
+        case.partition.value
+        for case in combined
+    )
+
+    category_counts = Counter(
+        case.category.value
+        for case in combined
+    )
+
+    difficulty_counts = Counter(
+        case.difficulty.value
+        for case in combined
+    )
+
+    partition_coverage = calculate_coverage(
+        partition_counts,
+        config.partition_targets,
+    )
+
+    category_coverage = calculate_coverage(
+        category_counts,
+        config.category_targets,
+    )
+
+    difficulty_coverage = calculate_coverage(
+        difficulty_counts,
+        config.difficulty_targets,
+    )
+
+    remaining_to_generate = max(
+        config.target_total_cases - len(combined),
+        0,
+    )
+
+    next_batch_size = min(
+        config.max_batch_size,
+        remaining_to_generate,
+    )
+
+    warnings = []
+
+    for dimension, coverage in (
+        ("partition", partition_coverage),
+        ("category", category_coverage),
+        ("difficulty", difficulty_coverage),
+    ):
+        for name, gap in coverage.items():
+
+            if gap.surplus:
+                warnings.append(
+                    f"{dimension}/{name}: exceeds "
+                    f"target by {gap.surplus}"
+                )
+
+    if len(combined) > config.target_total_cases:
+        warnings.append(
+            "Projected dataset exceeds total target"
+        )
+
+    if draft_cases:
+        warnings.append(
+            "Staged drafts count toward projected "
+            "coverage, not approved coverage"
+        )
+
+    return ExpansionPlan(
+        target_total=config.target_total_cases,
+        current_active=len(active_cases),
+        staged_drafts=len(draft_cases),
+        projected_total=len(combined),
+        remaining_to_approve=max(
+            config.target_total_cases
+            - len(active_cases),
+            0,
+        ),
+        remaining_to_generate=remaining_to_generate,
+        next_batch_size=next_batch_size,
+        partition_coverage=partition_coverage,
+        category_coverage=category_coverage,
+        difficulty_coverage=difficulty_coverage,
+        next_batch_partitions=allocate_batch(
+            partition_coverage,
+            next_batch_size,
+        ),
+        next_batch_categories=allocate_batch(
+            category_coverage,
+            next_batch_size,
+        ),
+        next_batch_difficulties=allocate_batch(
+            difficulty_coverage,
+            next_batch_size,
+        ),
+        warnings=warnings,
+    )
+
+
+================================================================================
+FILE: src/alfred_pro/datasets/generation.py
+================================================================================
+"""Configuration-driven draft dataset generation."""
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+
+from collections import Counter
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+)
+
+from alfred_pro.datasets.schema import (
+    GoldenTestCase,
+    ReviewStatus,
+)
+from alfred_pro.datasets.loader import load_dataset
+from alfred_pro.datasets.integrity import (
+    validate_dataset_integrity,
+)
+from alfred_pro.datasets.partitioning import (
+    validate_partitions,
+)
+from alfred_pro.datasets.registry import registered_paths
+from alfred_pro.datasets.expansion import ExpansionPlan
+
+
+class DatasetGenerationError(Exception):
+    """Raised when dataset generation requirements fail."""
+
+
+class ScenarioCatalog(BaseModel):
+    """Curated evaluation scenarios for a generation batch."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+    )
+
+    batch_name: str = Field(
+        pattern=r"^batch_[a-z0-9_]+$"
+    )
+
+    dataset_version: str = Field(
+        pattern=r"^\d+\.\d+\.\d+$"
+    )
+
+    scenarios: list[dict] = Field(
+        min_length=1
+    )
+
+
+@dataclass
+class GenerationResult:
+    """Structured dataset generation results."""
+
+    batch_name: str
+    total_cases: int
+    partition_counts: dict[str, int]
+    category_counts: dict[str, int]
+    difficulty_counts: dict[str, int]
+    outputs: dict[str, str]
+    statuses: dict[str, str]
+    registry_modified: bool = False
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def load_scenario_catalog(
+    path: str | Path,
+) -> ScenarioCatalog:
+    """Load and validate a curated scenario catalog."""
+
+    try:
+        return ScenarioCatalog.model_validate_json(
+            Path(path).read_text(encoding="utf-8")
+        )
+
+    except (OSError, ValueError) as exc:
+        raise DatasetGenerationError(
+            f"Invalid scenario catalog: {exc}"
+        ) from exc
+
+
+def generate_case_id(
+    batch_name: str,
+    partition: str,
+    scenario_key: str,
+) -> str:
+    """Generate a deterministic, schema-compatible case ID."""
+
+    if not re.fullmatch(
+        r"[a-z0-9_-]+",
+        scenario_key,
+    ):
+        raise DatasetGenerationError(
+            f"Invalid scenario key: {scenario_key}"
+        )
+
+    prefixes = {
+        "golden": "GOLD",
+        "calibration": "CAL",
+        "holdout": "HOLD",
+    }
+
+    if partition not in prefixes:
+        raise DatasetGenerationError(
+            f"Unsupported partition: {partition}"
+        )
+
+    identity = json.dumps(
+        [batch_name, partition, scenario_key],
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+    # Generate a deterministic 64-bit identity.
+    digest = hashlib.sha256(identity).digest()[:8]
+
+    # Convert binary hash into a numeric identifier.
+    numeric_id = int.from_bytes(
+        digest,
+        byteorder="big",
+        signed=False,
+    )
+
+    # Preserve the existing GoldenTestCase ID contract.
+    return f"AP-{prefixes[partition]}-{numeric_id:020d}"
+
+
+
+def build_draft_cases(
+    catalog: ScenarioCatalog,
+) -> list[GoldenTestCase]:
+    """Convert curated scenarios into validated drafts."""
+
+    cases = []
+    seen_keys = set()
+
+    protected_fields = {
+        "test_case_id",
+        "review_status",
+        "reviewer",
+        "dataset_version",
+    }
+
+    supported_fields = set(
+        GoldenTestCase.model_fields
+    )
+
+    for scenario in catalog.scenarios:
+
+        record = dict(scenario)
+
+        scenario_key = record.pop(
+            "scenario_key",
+            None,
+        )
+
+        if not isinstance(scenario_key, str):
+            raise DatasetGenerationError(
+                "Scenario key is required"
+            )
+
+        if scenario_key in seen_keys:
+            raise DatasetGenerationError(
+                f"Duplicate scenario key: {scenario_key}"
+            )
+
+        seen_keys.add(scenario_key)
+
+        supplied_protected = (
+            protected_fields & set(record)
+        )
+
+        if supplied_protected:
+            raise DatasetGenerationError(
+                "Scenario contains protected fields: "
+                f"{sorted(supplied_protected)}"
+            )
+
+        unknown = set(record) - supported_fields
+
+        if unknown:
+            raise DatasetGenerationError(
+                f"Unsupported scenario fields: "
+                f"{sorted(unknown)}"
+            )
+
+        partition = record.get("partition")
+
+        if not isinstance(partition, str):
+            raise DatasetGenerationError(
+                f"{scenario_key}: partition is required"
+            )
+
+        record.update({
+            "test_case_id": generate_case_id(
+                catalog.batch_name,
+                partition,
+                scenario_key,
+            ),
+            "dataset_version": catalog.dataset_version,
+            "review_status": ReviewStatus.DRAFT.value,
+            "reviewer": None,
+        })
+
+        try:
+            case = GoldenTestCase.model_validate(
+                record
+            )
+
+        except ValueError as exc:
+            raise DatasetGenerationError(
+                f"{scenario_key}: schema validation "
+                f"failed: {exc}"
+            ) from exc
+
+        cases.append(case)
+
+    return cases
+
+
+def calculate_distributions(
+    cases: list[GoldenTestCase],
+) -> dict[str, dict[str, int]]:
+    """Calculate actual scenario distributions."""
+
+    return {
+        "partition": dict(Counter(
+            case.partition.value
+            for case in cases
+        )),
+        "category": dict(Counter(
+            case.category.value
+            for case in cases
+        )),
+        "difficulty": dict(Counter(
+            case.difficulty.value
+            for case in cases
+        )),
+    }
+
+
+def validate_batch_distribution(
+    cases: list[GoldenTestCase],
+    plan: ExpansionPlan,
+) -> None:
+    """Enforce the planned batch size and allocations."""
+
+    if len(cases) != plan.next_batch_size:
+        raise DatasetGenerationError(
+            f"Batch size mismatch: expected "
+            f"{plan.next_batch_size}, "
+            f"received {len(cases)}"
+        )
+
+    actual = calculate_distributions(cases)
+
+    expected = {
+        "partition": plan.next_batch_partitions,
+        "category": plan.next_batch_categories,
+        "difficulty": plan.next_batch_difficulties,
+    }
+
+    for dimension, targets in expected.items():
+
+        # Counter equality treats absent keys as zero.
+        if Counter(actual[dimension]) != Counter(targets):
+            raise DatasetGenerationError(
+                f"{dimension} distribution mismatch: "
+                f"expected {targets}, "
+                f"received {actual[dimension]}"
+            )
+
+
+def validate_generation_collection(
+    existing: list[GoldenTestCase],
+    new_cases: list[GoldenTestCase],
+) -> None:
+    """Validate IDs, integrity and partition isolation."""
+
+    if not new_cases:
+        raise DatasetGenerationError(
+            "Cannot generate an empty batch"
+        )
+
+    if any(
+        case.review_status != ReviewStatus.DRAFT
+        or case.reviewer is not None
+        for case in new_cases
+    ):
+        raise DatasetGenerationError(
+            "Generated records must be unreviewed drafts"
+        )
+
+    combined = existing + new_cases
+
+    ids = [
+        case.test_case_id
+        for case in combined
+    ]
+
+    if len(ids) != len(set(ids)):
+        raise DatasetGenerationError(
+            "Duplicate case IDs in generation collection"
+        )
+
+    groups = {}
+
+    for case in new_cases:
+        key = (
+            case.partition.value,
+            case.dataset_version,
+        )
+        groups.setdefault(key, []).append(case)
+
+    for group in groups.values():
+
+        report = validate_dataset_integrity(group)
+
+        if not report.is_valid or report.warning_count:
+            raise DatasetGenerationError(
+                f"Dataset integrity failed: {report.issues}"
+            )
+
+    partition_report = validate_partitions(
+        combined
+    )
+
+    if not partition_report.is_valid:
+        raise DatasetGenerationError(
+            "Cross-partition leakage: "
+            f"{partition_report.leakage_issues}"
+        )
+
+    # Detect exact duplicate inputs even within
+    # the same partition.
+    seen_inputs = {}
+
+    for case in combined:
+
+        record = case.model_dump(mode="json")
+
+        input_payload = {
+            "input_prompt": record.get("input_prompt"),
+            "conversation": record.get("conversation"),
+        }
+
+        signature = json.dumps(
+            input_payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+
+        if signature in seen_inputs:
+            raise DatasetGenerationError(
+                "Duplicate evaluation input: "
+                f"{seen_inputs[signature]} and "
+                f"{case.test_case_id}"
+            )
+
+        seen_inputs[signature] = case.test_case_id
+
+
+def verify_existing_batch(
+    path: str | Path,
+    expected: list[GoldenTestCase],
+) -> bool:
+    """Verify existing output without overwriting it."""
+
+    path = Path(path)
+
+    if not path.exists():
+        return False
+
+    try:
+        actual = load_dataset(path)
+
+    except Exception as exc:
+        raise DatasetGenerationError(
+            f"Existing batch is invalid: {path}. "
+            "No files overwritten."
+        ) from exc
+
+    actual_records = [
+        case.model_dump(mode="json")
+        for case in actual
+    ]
+
+    expected_records = [
+        case.model_dump(mode="json")
+        for case in expected
+    ]
+
+    if actual_records != expected_records:
+        raise DatasetGenerationError(
+            f"Existing batch differs: {path}. "
+            "No files overwritten."
+        )
+
+    return True
+
+
+def save_draft_batch(
+    path: str | Path,
+    cases: list[GoldenTestCase],
+) -> str:
+    """Atomically publish or verify a draft batch."""
+
+    path = Path(path)
+
+    if not cases:
+        raise DatasetGenerationError(
+            "Cannot save an empty batch"
+        )
+
+    if any(
+        case.review_status != ReviewStatus.DRAFT
+        or case.reviewer is not None
+        for case in cases
+    ):
+        raise DatasetGenerationError(
+            "Only unreviewed draft records can be saved"
+        )
+
+    if verify_existing_batch(path, cases):
+        return "verified"
+
+    path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    payload = json.dumps(
+        [
+            case.model_dump(mode="json")
+            for case in cases
+        ],
+        indent=2,
+        ensure_ascii=False,
+        allow_nan=False,
+    ) + "\n"
+
+    temp_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            suffix=".tmp",
+            delete=False,
+        ) as file:
+
+            temp_path = Path(file.name)
+
+            file.write(payload)
+            file.flush()
+            os.fsync(file.fileno())
+
+        try:
+            os.link(temp_path, path)
+
+        except FileExistsError:
+            verify_existing_batch(path, cases)
+            return "verified"
+
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+    verify_existing_batch(path, cases)
+
+    return "created"
+
+
+def generate_dataset_batch(
+    registry_path: str | Path,
+    catalog: ScenarioCatalog,
+    plan: ExpansionPlan,
+    *,
+    preview: bool = True,
+) -> GenerationResult:
+    """Generate validated draft batches without activation."""
+
+    registry_path = Path(
+        registry_path
+    ).resolve()
+
+    root = registry_path.parent
+
+    original_registry = registry_path.read_bytes()
+
+    cases = build_draft_cases(catalog)
+
+    validate_batch_distribution(
+        cases,
+        plan,
+    )
+
+    groups = {}
+
+    for case in cases:
+        groups.setdefault(
+            case.partition.value,
+            [],
+        ).append(case)
+
+    outputs = {}
+
+    for partition in sorted(groups):
+
+        target = (
+            root / partition
+            / f"{catalog.batch_name}_draft.json"
+        ).resolve()
+
+        if not target.is_relative_to(root):
+            raise DatasetGenerationError(
+                f"Output escapes dataset root: {target}"
+            )
+
+        outputs[partition] = target
+
+    registered = {
+        Path(path).resolve()
+        for path in registered_paths(
+            registry_path,
+            include_drafts=True,
+        )
+    }
+
+    # Registered outputs belong to a different lifecycle
+    # stage and must not be regenerated.
+    if set(outputs.values()) & registered:
+        raise DatasetGenerationError(
+            "Batch is already registered. "
+            "Rebuild the expansion plan for a new batch."
+        )
+
+    existing = [
+        case
+        for path in sorted(registered)
+        for case in load_dataset(path)
+    ]
+
+    validate_generation_collection(
+        existing,
+        cases,
+    )
+
+    statuses = {}
+
+    # Preflight all output files before writing any.
+    for partition, target in outputs.items():
+
+        exists = verify_existing_batch(
+            target,
+            groups[partition],
+        )
+
+        statuses[partition] = (
+            "verified" if exists else "planned"
+        )
+
+    if registry_path.read_bytes() != original_registry:
+        raise DatasetGenerationError(
+            "Registry changed during generation planning"
+        )
+
+    if not preview:
+
+        for partition, target in outputs.items():
+
+            statuses[partition] = save_draft_batch(
+                target,
+                groups[partition],
+            )
+
+    distributions = calculate_distributions(cases)
+
+    return GenerationResult(
+        batch_name=catalog.batch_name,
+        total_cases=len(cases),
+        partition_counts=distributions["partition"],
+        category_counts=distributions["category"],
+        difficulty_counts=distributions["difficulty"],
+        outputs={
+            partition: str(path)
+            for partition, path in outputs.items()
+        },
+        statuses=statuses,
+        registry_modified=False,
+    )
+
+
+================================================================================
+FILE: scripts/plan_dataset_expansion.py
+================================================================================
+"""Generate Alfred Pro dataset expansion plans."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from alfred_pro.datasets.expansion import (
+    build_expansion_plan,
+    load_expansion_config,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+DEFAULT_CONFIG = (
+    ROOT / "configs" / "dataset_expansion.json"
+)
+
+DEFAULT_REGISTRY = (
+    ROOT / "datasets" / "registry.json"
+)
+
+
+def print_coverage(title, coverage):
+    print(f"\n{title}")
+    print("-" * 65)
+
+    print(
+        f"{'Name':<24}"
+        f"{'Current':>10}"
+        f"{'Target':>10}"
+        f"{'Remaining':>12}"
+        f"{'Surplus':>9}"
+    )
+
+    for name, gap in coverage.items():
+
+        print(
+            f"{name:<24}"
+            f"{gap.current:>10}"
+            f"{gap.target:>10}"
+            f"{gap.remaining:>12}"
+            f"{gap.surplus:>9}"
+        )
+
+
+def main(argv=None) -> int:
+
+    parser = argparse.ArgumentParser(
+        description="Plan evaluation dataset expansion"
+    )
+
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG,
+    )
+
+    parser.add_argument(
+        "--registry",
+        type=Path,
+        default=DEFAULT_REGISTRY,
+    )
+
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Return machine-readable expansion plan",
+    )
+
+    args = parser.parse_args(argv)
+
+    try:
+        config = load_expansion_config(
+            args.config
+        )
+
+        plan = build_expansion_plan(
+            args.registry,
+            config,
+        )
+
+    except Exception as exc:
+
+        if args.json:
+            print(json.dumps({
+                "success": False,
+                "error": str(exc),
+            }, indent=2))
+
+        else:
+            print(
+                f"Expansion planning blocked: {exc}",
+                file=sys.stderr,
+            )
+
+        return 1
+
+    if args.json:
+        print(json.dumps(
+            plan.to_dict(),
+            indent=2,
+        ))
+
+        return 0
+
+    print("Alfred Pro Dataset Expansion Plan")
+    print("=" * 65)
+
+    print(f"Target records: {plan.target_total}")
+    print(f"Active approved: {plan.current_active}")
+    print(f"Staged drafts: {plan.staged_drafts}")
+    print(f"Projected records: {plan.projected_total}")
+
+    print(
+        f"Remaining to approve: "
+        f"{plan.remaining_to_approve}"
+    )
+
+    print(
+        f"Remaining to generate: "
+        f"{plan.remaining_to_generate}"
+    )
+
+    print_coverage(
+        "Partition Coverage",
+        plan.partition_coverage,
+    )
+
+    print_coverage(
+        "Category Coverage",
+        plan.category_coverage,
+    )
+
+    print_coverage(
+        "Difficulty Coverage",
+        plan.difficulty_coverage,
+    )
+
+    print(
+        f"\nRecommended batch size: "
+        f"{plan.next_batch_size}"
+    )
+
+    print("\nNext batch partition allocation:")
+
+    for name, count in (
+        plan.next_batch_partitions.items()
+    ):
+        print(f"  {name}: {count}")
+
+    print("\nNext batch category allocation:")
+
+    for name, count in (
+        plan.next_batch_categories.items()
+    ):
+        print(f"  {name}: {count}")
+
+    print("\nNext batch difficulty allocation:")
+
+    for name, count in (
+        plan.next_batch_difficulties.items()
+    ):
+        print(f"  {name}: {count}")
+
+    if plan.warnings:
+        print("\nWarnings:")
+
+        for warning in plan.warnings:
+            print(f"  - {warning}")
+
+    print("\nDataset expansion planning: SUCCESS")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
+
+================================================================================
+FILE: scripts/generate_dataset_batch.py
+================================================================================
+"""Preview or generate curated evaluation dataset batches."""
+
+import argparse
+import json
+import sys
+
+from pathlib import Path
+
+from alfred_pro.datasets.expansion import (
+    build_expansion_plan,
+    load_expansion_config,
+)
+from alfred_pro.datasets.generation import (
+    generate_dataset_batch,
+    load_scenario_catalog,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+DEFAULT_CONFIG = (
+    ROOT / "configs" / "dataset_expansion.json"
+)
+
+DEFAULT_REGISTRY = (
+    ROOT / "datasets" / "registry.json"
+)
+
+
+def main(argv=None) -> int:
+
+    parser = argparse.ArgumentParser(
+        description="Generate validated evaluation drafts"
+    )
+
+    parser.add_argument(
+        "--catalog",
+        type=Path,
+        required=True,
+        help="Curated scenario catalog",
+    )
+
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG,
+    )
+
+    parser.add_argument(
+        "--registry",
+        type=Path,
+        default=DEFAULT_REGISTRY,
+    )
+
+    modes = parser.add_mutually_exclusive_group()
+
+    modes.add_argument(
+        "--preview",
+        action="store_true",
+    )
+
+    modes.add_argument(
+        "--apply",
+        action="store_true",
+    )
+
+    parser.add_argument(
+        "--json",
+        action="store_true",
+    )
+
+    args = parser.parse_args(argv)
+
+    try:
+
+        config = load_expansion_config(
+            args.config
+        )
+
+        plan = build_expansion_plan(
+            args.registry,
+            config,
+        )
+
+        catalog = load_scenario_catalog(
+            args.catalog
+        )
+
+        result = generate_dataset_batch(
+            registry_path=args.registry,
+            catalog=catalog,
+            plan=plan,
+            preview=not args.apply,
+        )
+
+    except Exception as exc:
+
+        if args.json:
+            print(json.dumps({
+                "success": False,
+                "error": str(exc),
+            }, indent=2))
+
+        else:
+            print(
+                f"Dataset generation blocked: {exc}",
+                file=sys.stderr,
+            )
+
+        return 1
+
+    if args.json:
+
+        print(json.dumps({
+            "success": True,
+            "mode": (
+                "apply" if args.apply else "preview"
+            ),
+            **result.to_dict(),
+        }, indent=2))
+
+        return 0
+
+    print("Alfred Pro Dataset Batch Generation")
+    print("=" * 65)
+
+    print(
+        f"Mode: "
+        f"{'apply' if args.apply else 'preview'}"
+    )
+
+    print(f"Batch: {result.batch_name}")
+    print(f"Records: {result.total_cases}")
+
+    print("\nPartition distribution:")
+
+    for name, count in result.partition_counts.items():
+        print(f"  {name}: {count}")
+
+    print("\nCategory distribution:")
+
+    for name, count in result.category_counts.items():
+        print(f"  {name}: {count}")
+
+    print("\nDifficulty distribution:")
+
+    for name, count in result.difficulty_counts.items():
+        print(f"  {name}: {count}")
+
+    print("\nOutput files:")
+
+    for partition, path in result.outputs.items():
+
+        status = result.statuses[partition]
+
+        print(
+            f"  {partition}: {status}"
+        )
+
+        print(f"    {path}")
+
+    print("\nSchema validation: PASSED")
+    print("Distribution validation: PASSED")
+    print("Exact duplicate checks: PASSED")
+    print("Cross-partition checks: PASSED")
+    print("Review status: DRAFT")
+    print("Registry modified: False")
+    print("Dataset generation: SUCCESS")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

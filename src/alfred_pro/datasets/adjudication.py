@@ -206,7 +206,7 @@ def build_screening_evidence(
         key=lambda item: item["finding_id"]
     )
 
-    screening_sha256 = hash_payload({
+    screening_payload = {
         "schema_version": ADJUDICATION_VERSION,
         "fingerprint_version": FINGERPRINT_VERSION,
         "collection": fingerprints,
@@ -214,9 +214,20 @@ def build_screening_evidence(
         "compared_pairs": report.compared_pairs,
         "semantic_enabled": report.semantic_enabled,
         "findings": evidence,
-    })
+    }
+
+    # Bind screening policy and model identity when available.
+    if report.provenance is not None:
+        screening_payload["provenance"] = (
+            report.provenance
+        )
+
+    screening_sha256 = hash_payload(
+        screening_payload
+    )
 
     return screening_sha256, evidence
+
 
 
 def prepare_leakage_adjudications(

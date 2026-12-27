@@ -85,7 +85,8 @@ class LeakageReport:
     findings: list[LeakageFinding] = field(
         default_factory=list
     )
-
+    provenance: dict | None = None
+    
     @property
     def cross_partition_findings(self) -> int:
 

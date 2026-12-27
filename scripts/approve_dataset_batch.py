@@ -13,7 +13,9 @@ from alfred_pro.datasets.loader import load_dataset
 from alfred_pro.datasets.partitioning import validate_partitions
 from alfred_pro.datasets.registry import registered_paths
 from alfred_pro.datasets.review import validate_reviews
-
+from alfred_pro.datasets.release_guard import (
+    block_legacy_publication,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASETS = ROOT / "datasets"
@@ -41,6 +43,11 @@ BATCHES = {
 
 
 def main():
+
+    block_legacy_publication(
+        "approve_dataset_batch"
+    )
+
     reviews = load_review_decisions(REVIEW_FILE)
 
     registered = {

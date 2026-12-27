@@ -40,3 +40,9 @@ Thumbs.db
 # Generated leakage screening reports
 reports/lexical_leakage.json
 reports/semantic_leakage.json
+
+# Generated source inspection reports
+reports/approval_contract_inspection.txt
+
+# Private human validation exports
+reports/human_validation/
